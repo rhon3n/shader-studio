@@ -47,6 +47,7 @@ export function computePerformanceBudget(
   const totalCost = activeModules.reduce((sum, transform) => sum + transform.cost, 0);
   const exportPixels = project.exportSettings.width * project.exportSettings.height;
   const largestDimension = Math.max(project.canvas.width, project.canvas.height, project.exportSettings.width, project.exportSettings.height);
+  const recommendedPreviewScale = totalCost >= 9 || largestDimension > 2048 ? 0.45 : activeLayers >= 3 ? 0.65 : 1;
   const warnings: string[] = [];
 
   if (!capabilities.hasWebGL2) {
@@ -71,7 +72,7 @@ export function computePerformanceBudget(
     warnings.push(`Layer stack may exceed the available ${capabilities.maxTextureUnits} texture units.`);
   }
   if (totalCost >= 9) {
-    warnings.push("Layer cost is high; live preview scale has been reduced for smooth editing.");
+    warnings.push(`Layer cost is high; consider preview scale ${recommendedPreviewScale.toFixed(2)} for smoother editing.`);
   }
 
   const hasHighAscii = project.layers.some((layer) => {
@@ -92,8 +93,6 @@ export function computePerformanceBudget(
   if (project.media.kind === "video" && (project.media.width ?? 0) * (project.media.height ?? 0) >= 1920 * 1080) {
     warnings.push("Large video sources may slow deterministic exports.");
   }
-
-  const recommendedPreviewScale = totalCost >= 9 || largestDimension > 2048 ? 0.45 : activeLayers >= 3 ? 0.65 : 1;
 
   return {
     activeLayers,

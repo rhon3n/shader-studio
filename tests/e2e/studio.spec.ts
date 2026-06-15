@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Download } from "@playwright/test";
 
 async function canvasChecksum(page: import("@playwright/test").Page) {
   return page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => {
@@ -29,6 +29,29 @@ async function setRange(page: import("@playwright/test").Page, label: string, va
     range.dispatchEvent(new Event("input", { bubbles: true }));
     range.dispatchEvent(new Event("change", { bubbles: true }));
   }, value);
+}
+
+async function setNumber(page: import("@playwright/test").Page, label: string, value: string) {
+  await page.getByRole("spinbutton", { name: label, exact: true }).fill(value);
+}
+
+async function downloadBytes(download: Download) {
+  const stream = await download.createReadStream();
+  expect(stream).not.toBeNull();
+  const chunks: Buffer[] = [];
+  if (stream) {
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+  }
+  return Buffer.concat(chunks);
+}
+
+function pngDimensions(bytes: Buffer) {
+  return {
+    width: bytes.readUInt32BE(16),
+    height: bytes.readUInt32BE(20),
+  };
 }
 
 async function uploadGeneratedVideo(page: import("@playwright/test").Page) {
@@ -107,9 +130,14 @@ test("liquid shape samples an uploaded short video", async ({ page }) => {
   await uploadGeneratedVideo(page);
   await expect(page.getByText("shader-studio-test.webm")).toBeVisible();
   await page.waitForTimeout(250);
+  await page.getByRole("button", { name: /02 Liquid Shape normal/i }).click();
+  await setRange(page, "Motion", "1.2");
+  await setRange(page, "Grain", "0");
+  await setRange(page, "Edge Pull", "0.4");
+  await setRange(page, "Media Mix", "0.7");
+  await expectCanvasChanges(page);
   await page.getByRole("button", { name: /Pause preview/i }).click();
   await expect(page.getByRole("button", { name: /Play preview/i })).toBeVisible();
-  await page.getByRole("button", { name: /02 Liquid Shape normal/i }).click();
   await setRange(page, "Motion", "0");
   await setRange(page, "Grain", "0");
   await setRange(page, "Edge Pull", "0");
@@ -156,16 +184,12 @@ test("particular drift can capture a deterministic snapshot", async ({ page }) =
 
 test("png export downloads a nonempty file", async ({ page }) => {
   await page.goto("/");
+  await setNumber(page, "Export W", "320");
+  await setNumber(page, "Export H", "180");
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /Export PNG/i }).click();
   const download = await downloadPromise;
-  const stream = await download.createReadStream();
-  expect(stream).not.toBeNull();
-  let size = 0;
-  if (stream) {
-    for await (const chunk of stream) {
-      size += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
-    }
-  }
-  expect(size).toBeGreaterThan(1000);
+  const bytes = await downloadBytes(download);
+  expect(bytes.length).toBeGreaterThan(1000);
+  expect(pngDimensions(bytes)).toEqual({ width: 320, height: 180 });
 });

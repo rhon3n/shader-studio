@@ -71,6 +71,18 @@ const fallbackGpu: GpuCapabilities = {
 
 const videoSeekTimeoutMs = 1200;
 
+interface ExportRenderTarget {
+  canvas: HTMLCanvasElement;
+  shaderPass: ShaderPass;
+  width: number;
+  height: number;
+}
+
+interface DeterministicVideoState {
+  video: HTMLVideoElement | null;
+  currentTime: number | undefined;
+}
+
 function seededProject() {
   return addLayer(addLayer(createDefaultProject(), "lumen"), "liquid-shape");
 }
@@ -284,64 +296,148 @@ export function StudioShell() {
     }));
   }
 
+  function createExportTarget(exportProject: StudioProject): ExportRenderTarget {
+    const width = safeExportDimension(exportProject.exportSettings.width);
+    const height = safeExportDimension(exportProject.exportSettings.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    return {
+      canvas,
+      shaderPass: new ShaderPass(width, height),
+      width,
+      height,
+    };
+  }
+
+  async function renderExportFrame(
+    target: ExportRenderTarget,
+    exportProject: StudioProject,
+    frame: number,
+    fps: number,
+    durationSec = Math.max(1, exportProject.exportSettings.duration),
+  ) {
+    const renderTime = createExportRenderTime({
+      frame,
+      fps,
+      durationSec,
+      mediaDurationSec: exportProject.media.duration,
+    });
+    await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
+    renderStudioFrame(exportProject, target.canvas, target.shaderPass, mediaRef.current, renderTime, {
+      snapshots: snapshotRefs.current,
+      width: target.width,
+      height: target.height,
+    });
+  }
+
+  function pauseForDeterministicRender(): DeterministicVideoState {
+    const video = videoElementFromMedia(mediaRef.current);
+    const currentTime = video && Number.isFinite(video.currentTime) ? video.currentTime : undefined;
+    video?.pause();
+    return { video, currentTime };
+  }
+
   async function exportImage(format: "png" | "webp") {
-    const canvas = canvasRef.current;
-    const target = exportFormats.find((candidate) => candidate.id === format);
-    if (!canvas || !target) return;
-    setExportStatus(`rendering ${target.label}`);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, target.mime, 0.94));
-    if (blob) download(blob, `shader-studio.${target.extension}`);
+    const formatInfo = exportFormats.find((candidate) => candidate.id === format);
+    if (!formatInfo) return;
+
+    const exportProject = projectRef.current;
+    const target = createExportTarget(exportProject);
+    const videoState = pauseForDeterministicRender();
+    setExportStatus(`rendering ${formatInfo.label}`);
+
+    try {
+      await renderExportFrame(target, exportProject, 0, exportProject.exportSettings.fps);
+      const blob = await new Promise<Blob | null>((resolve) => target.canvas.toBlob(resolve, formatInfo.mime, 0.94));
+      if (!blob) {
+        setExportStatus(`${formatInfo.label.toLowerCase()} failed`);
+        return;
+      }
+      download(blob, `shader-studio.${formatInfo.extension}`);
+    } finally {
+      restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
+    }
+
     setExportStatus("idle");
   }
 
   async function exportWebM() {
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return;
-    }
+    const exportProject = projectRef.current;
+    const target = createExportTarget(exportProject);
 
     if (canUseWebCodecs()) {
-      await exportWebMWithWebCodecs(canvas);
+      await exportWebMWithWebCodecs(target, exportProject);
       return;
     }
 
-    await exportWebMWithRecorder(canvas);
+    await exportWebMWithRecorder(target, exportProject);
   }
 
-  async function exportWebMWithRecorder(canvas: HTMLCanvasElement) {
+  async function exportWebMWithRecorder(target: ExportRenderTarget, exportProject: StudioProject) {
     if (typeof MediaRecorder === "undefined") {
       setExportStatus("webm unsupported");
       return;
     }
 
     setExportStatus("recording webm");
+    const fps = exportProject.exportSettings.fps;
+    const totalSec = Math.max(1, exportProject.exportSettings.duration);
+    const frameCount = Math.max(2, Math.round(totalSec * fps));
     const chunks: BlobPart[] = [];
-    const stream = canvas.captureStream(project.exportSettings.fps);
-    const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+    const stream = target.canvas.captureStream(0);
+    const track = stream.getVideoTracks()[0] as (CanvasCaptureMediaStreamTrack | undefined);
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+    } catch {
+      track?.stop();
+      setExportStatus("webm unsupported");
+      return;
+    }
+
     recorder.ondataavailable = (event) => {
       if (event.data.size) chunks.push(event.data);
     };
+
+    const videoState = pauseForDeterministicRender();
     recorder.start();
-    await wait(Math.max(1, project.exportSettings.duration) * 1000);
-    await new Promise<void>((resolve) => {
-      recorder.onstop = () => resolve();
-      recorder.stop();
-    });
+    try {
+      for (let frame = 0; frame < frameCount; frame += 1) {
+        await renderExportFrame(target, exportProject, frame, fps, totalSec);
+        track?.requestFrame();
+        await wait(Math.max(1, 1000 / fps));
+      }
+
+      await new Promise<void>((resolve) => {
+        recorder.onstop = () => resolve();
+        recorder.stop();
+      });
+    } finally {
+      track?.stop();
+      restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
+    }
+
+    if (!chunks.length) {
+      setExportStatus("webm failed");
+      return;
+    }
+
     download(new Blob(chunks, { type: "video/webm" }), "shader-studio.webm");
     setExportStatus("idle");
   }
 
-  async function exportWebMWithWebCodecs(canvas: HTMLCanvasElement) {
+  async function exportWebMWithWebCodecs(target: ExportRenderTarget, exportProject: StudioProject) {
     const codecs = getWebCodecs();
     if (!codecs) return;
 
     setExportStatus("encoding webm");
-    const fps = project.exportSettings.fps;
-    const totalSec = Math.max(1, project.exportSettings.duration);
+    const fps = exportProject.exportSettings.fps;
+    const totalSec = Math.max(1, exportProject.exportSettings.duration);
     const frameCount = Math.max(2, Math.round(totalSec * fps));
-    const picked = await pickEncoderConfig(canvas.width, canvas.height, fps);
+    const picked = await pickEncoderConfig(target.width, target.height, fps);
     if (!picked) {
-      await exportWebMWithRecorder(canvas);
+      await exportWebMWithRecorder(target, exportProject);
       return;
     }
 
@@ -364,21 +460,13 @@ export function StudioShell() {
 
     encoder.configure(picked.config);
     const usPerFrame = 1_000_000 / fps;
-    const exportVideo = videoElementFromMedia(mediaRef.current);
-    exportVideo?.pause();
+    const videoState = pauseForDeterministicRender();
 
     try {
       for (let frame = 0; frame < frameCount; frame += 1) {
         if (encodeError) break;
-        const renderTime = createExportRenderTime({
-          frame,
-          fps,
-          durationSec: totalSec,
-          mediaDurationSec: project.media.duration,
-        });
-        await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
-        renderOnce(renderTime);
-        const videoFrame = new codecs.VideoFrame(canvas, {
+        await renderExportFrame(target, exportProject, frame, fps, totalSec);
+        const videoFrame = new codecs.VideoFrame(target.canvas, {
           timestamp: Math.round(frame * usPerFrame),
           duration: Math.round(usPerFrame),
         });
@@ -391,7 +479,7 @@ export function StudioShell() {
       if (!encodeError) await encoder.flush();
     } finally {
       encoder.close();
-      restoreVideoAfterDeterministicRender(mediaRef.current, exportVideo, isPlayingRef.current);
+      restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
     }
 
     if (encodeError || !encodedFrames.length) {
@@ -401,8 +489,8 @@ export function StudioShell() {
 
     const webm = muxWebM({
       codecId: picked.codecId,
-      width: canvas.width,
-      height: canvas.height,
+      width: target.width,
+      height: target.height,
       durationMs: totalSec * 1000,
       frames: encodedFrames,
     });
@@ -411,35 +499,28 @@ export function StudioShell() {
   }
 
   async function exportAnimatedGif() {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const exportProject = projectRef.current;
+    const target = createExportTarget(exportProject);
     setExportStatus("encoding gif");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const ctx = target.canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
-    const fps = Math.min(12, project.exportSettings.fps);
-    const frames = Math.min(72, Math.max(2, Math.round(project.exportSettings.duration * fps)));
+    const fps = Math.min(12, exportProject.exportSettings.fps);
+    const durationSec = Math.max(1, exportProject.exportSettings.duration);
+    const frames = Math.min(72, Math.max(2, Math.round(durationSec * fps)));
     const captured: Uint8ClampedArray[] = [];
-    const exportVideo = videoElementFromMedia(mediaRef.current);
-    exportVideo?.pause();
+    const videoState = pauseForDeterministicRender();
 
     try {
       for (let frame = 0; frame < frames; frame += 1) {
-        const renderTime = createExportRenderTime({
-          frame,
-          fps,
-          durationSec: project.exportSettings.duration,
-          mediaDurationSec: project.media.duration,
-        });
-        await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
-        renderOnce(renderTime);
-        captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, canvas.width, canvas.height).data));
+        await renderExportFrame(target, exportProject, frame, fps, durationSec);
+        captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, target.width, target.height).data));
         await wait(0);
       }
     } finally {
-      restoreVideoAfterDeterministicRender(mediaRef.current, exportVideo, isPlayingRef.current);
+      restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
     }
 
-    const gif = encodeGif(captured, canvas.width, canvas.height, fps);
+    const gif = encodeGif(captured, target.width, target.height, fps);
     download(new Blob([gif], { type: "image/gif" }), "shader-studio.gif");
     setExportStatus("idle");
   }
@@ -896,6 +977,10 @@ function wait(ms: number) {
   });
 }
 
+function safeExportDimension(value: number) {
+  return Number.isFinite(value) ? Math.max(2, Math.round(value)) : 2;
+}
+
 function videoElementFromMedia(media: MediaSourceState) {
   return media.kind === "video" && media.element instanceof HTMLVideoElement ? media.element : null;
 }
@@ -914,9 +999,22 @@ function restoreVideoAfterDeterministicRender(
   currentMedia: MediaSourceState,
   exportVideo: HTMLVideoElement | null,
   shouldResume: boolean,
+  previousTime?: number,
 ) {
-  if (!shouldResume || !exportVideo || videoElementFromMedia(currentMedia) !== exportVideo) return;
-  void exportVideo.play().catch(() => undefined);
+  if (!exportVideo || videoElementFromMedia(currentMedia) !== exportVideo) return;
+  if (previousTime !== undefined && Number.isFinite(previousTime)) {
+    try {
+      const maxTime = Number.isFinite(exportVideo.duration) && exportVideo.duration > 0
+        ? Math.max(0, exportVideo.duration - 0.001)
+        : previousTime;
+      exportVideo.currentTime = Math.min(Math.max(0, previousTime), maxTime);
+    } catch {
+      // Best effort: preview playback should recover even when browsers reject a seek.
+    }
+  }
+  if (shouldResume) {
+    void exportVideo.play().catch(() => undefined);
+  }
 }
 
 async function seekVideoForRender(media: MediaSourceState, mediaTimeSec: number): Promise<boolean> {

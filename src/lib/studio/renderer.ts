@@ -300,6 +300,8 @@ export interface MediaSourceState {
 
 interface RenderStudioOptions {
   snapshots?: RenderSnapshots;
+  width?: number;
+  height?: number;
 }
 
 const blendModes: Partial<Record<LayerConfig["blendMode"], GlobalCompositeOperation>> = {
@@ -320,8 +322,8 @@ export function renderStudioFrame(
   time: RenderTime,
   options: RenderStudioOptions = {},
 ) {
-  const width = Math.max(2, Math.round(project.canvas.width * project.canvas.previewScale));
-  const height = Math.max(2, Math.round(project.canvas.height * project.canvas.previewScale));
+  const width = Math.max(2, Math.round(options.width ?? project.canvas.width * project.canvas.previewScale));
+  const height = Math.max(2, Math.round(options.height ?? project.canvas.height * project.canvas.previewScale));
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
