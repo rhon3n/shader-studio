@@ -1,0 +1,864 @@
+"use client";
+
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Film,
+  Image as ImageIcon,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { aspectOptions, dimensionsForAspect } from "@/lib/studio/aspects";
+import { exportFormats } from "@/lib/studio/export-formats";
+import { encodeGif } from "@/lib/studio/gif";
+import { probeGpuCapabilities } from "@/lib/studio/gpu";
+import { modules } from "@/lib/studio/modules";
+import {
+  addLayer,
+  createDefaultProject,
+  deleteLayer,
+  moveLayer,
+  serializeProject,
+  updateLayer,
+} from "@/lib/studio/project";
+import { renderStudioFrame, ShaderPass, type MediaSourceState } from "@/lib/studio/renderer";
+import type {
+  AspectPreset,
+  BlendMode,
+  ExportFormatId,
+  GpuCapabilities,
+  LayerConfig,
+  ParamDefinition,
+  StudioProject,
+} from "@/lib/studio/types";
+import { computePerformanceBudget } from "@/lib/studio/validation";
+import { muxWebM, type EncodedFrame } from "@/lib/studio/webm";
+
+const blendModes: { label: string; value: BlendMode }[] = [
+  { label: "Normal", value: "normal" },
+  { label: "Screen", value: "screen" },
+  { label: "Multiply", value: "multiply" },
+  { label: "Overlay", value: "overlay" },
+  { label: "Add", value: "add" },
+];
+
+const fallbackGpu: GpuCapabilities = {
+  hasWebGL2: false,
+  hasFloatRenderTargets: false,
+  maxTextureSize: 0,
+  maxTextureUnits: 0,
+};
+
+function seededProject() {
+  return addLayer(addLayer(createDefaultProject(), "lumen"), "liquid-shape");
+}
+
+export function StudioShell() {
+  const [project, setProject] = useState<StudioProject>(seededProject);
+  const [selectedLayerId, setSelectedLayerId] = useState<string>(() => seededProject().layers[0]?.id ?? "");
+  const [gpu, setGpu] = useState<GpuCapabilities>(fallbackGpu);
+  const [exportStatus, setExportStatus] = useState("idle");
+  const [isPlaying, setIsPlaying] = useState(true);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const shaderPassRef = useRef<ShaderPass | null>(null);
+  const projectRef = useRef(project);
+  const mediaRef = useRef<MediaSourceState>({ kind: "none" });
+  const rafRef = useRef<number | null>(null);
+  const timeRef = useRef(0);
+
+  useEffect(() => {
+    projectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    const capabilityFrame = requestAnimationFrame(() => setGpu(probeGpuCapabilities()));
+    shaderPassRef.current = new ShaderPass(project.canvas.width, project.canvas.height);
+    return () => {
+      cancelAnimationFrame(capabilityFrame);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, [project.canvas.height, project.canvas.width]);
+
+  const renderOnce = useCallback((time: number) => {
+    const canvas = canvasRef.current;
+    const shaderPass = shaderPassRef.current;
+    if (!canvas || !shaderPass) return;
+    renderStudioFrame(projectRef.current, canvas, shaderPass, mediaRef.current, time);
+  }, []);
+
+  useEffect(() => {
+    function tick(now: number) {
+      if (isPlaying) timeRef.current = now;
+      renderOnce(timeRef.current);
+      rafRef.current = requestAnimationFrame(tick);
+    }
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, [isPlaying, renderOnce]);
+
+  const selectedLayer = project.layers.find((layer) => layer.id === selectedLayerId) ?? project.layers[0];
+  const selectedModule = modules.find((transform) => transform.id === selectedLayer?.moduleId);
+  const budget = useMemo(() => computePerformanceBudget(project, modules, gpu), [gpu, project]);
+
+  function handleAddLayer(moduleId: string) {
+    setProject((current) => {
+      const next = addLayer(current, moduleId);
+      setSelectedLayerId(next.layers[next.layers.length - 1].id);
+      return next;
+    });
+  }
+
+  function handleDeleteLayer() {
+    if (!selectedLayer) return;
+    setProject((current) => {
+      const next = deleteLayer(current, selectedLayer.id);
+      setSelectedLayerId(next.layers[0]?.id ?? "");
+      return next;
+    });
+  }
+
+  function handleMoveLayer(direction: -1 | 1) {
+    if (!selectedLayer) return;
+    setProject((current) => {
+      const from = current.layers.findIndex((layer) => layer.id === selectedLayer.id);
+      const to = from + direction;
+      return moveLayer(current, from, to);
+    });
+  }
+
+  function patchSelectedLayer(patch: Partial<Omit<LayerConfig, "id" | "moduleId">>) {
+    if (!selectedLayer) return;
+    setProject((current) => updateLayer(current, selectedLayer.id, patch));
+  }
+
+  function updateParam(param: ParamDefinition, value: string) {
+    if (!selectedLayer) return;
+    let nextValue: unknown = value;
+    if (param.kind === "number") nextValue = Number(value);
+    if (param.kind === "boolean") nextValue = value === "true";
+    patchSelectedLayer({ params: { [param.key]: nextValue } });
+  }
+
+  async function handleMediaFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+
+    if (file.type.startsWith("image/")) {
+      const image = new Image();
+      image.onload = () => {
+        mediaRef.current = { kind: "image", element: image };
+        setProject((current) => ({
+          ...current,
+          media: {
+            kind: "image",
+            name: file.name,
+            objectUrl,
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+          },
+        }));
+      };
+      image.src = objectUrl;
+      return;
+    }
+
+    if (file.type.startsWith("video/")) {
+      const video = document.createElement("video");
+      video.src = objectUrl;
+      video.loop = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.onloadedmetadata = () => {
+        mediaRef.current = { kind: "video", element: video };
+        setProject((current) => ({
+          ...current,
+          media: {
+            kind: "video",
+            name: file.name,
+            objectUrl,
+            width: video.videoWidth,
+            height: video.videoHeight,
+            duration: video.duration,
+          },
+        }));
+        void video.play();
+      };
+    }
+  }
+
+  function handleAspectChange(aspect: AspectPreset) {
+    setProject((current) => {
+      const dimensions = dimensionsForAspect(aspect, current.canvas.height, current.canvas.width);
+      return {
+        ...current,
+        canvas: { ...current.canvas, ...dimensions, aspect },
+      };
+    });
+  }
+
+  function handleCanvasSize(key: "width" | "height", value: number) {
+    setProject((current) => ({
+      ...current,
+      canvas: {
+        ...current.canvas,
+        [key]: value,
+        aspect: "custom",
+      },
+    }));
+  }
+
+  function handleExportSize(key: "width" | "height", value: number) {
+    setProject((current) => ({
+      ...current,
+      exportSettings: { ...current.exportSettings, [key]: value },
+    }));
+  }
+
+  async function exportImage(format: "png" | "webp") {
+    const canvas = canvasRef.current;
+    const target = exportFormats.find((candidate) => candidate.id === format);
+    if (!canvas || !target) return;
+    setExportStatus(`rendering ${target.label}`);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, target.mime, 0.94));
+    if (blob) download(blob, `shader-studio.${target.extension}`);
+    setExportStatus("idle");
+  }
+
+  async function exportWebM() {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      return;
+    }
+
+    if (canUseWebCodecs()) {
+      await exportWebMWithWebCodecs(canvas);
+      return;
+    }
+
+    await exportWebMWithRecorder(canvas);
+  }
+
+  async function exportWebMWithRecorder(canvas: HTMLCanvasElement) {
+    if (typeof MediaRecorder === "undefined") {
+      setExportStatus("webm unsupported");
+      return;
+    }
+
+    setExportStatus("recording webm");
+    const chunks: BlobPart[] = [];
+    const stream = canvas.captureStream(project.exportSettings.fps);
+    const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+    recorder.ondataavailable = (event) => {
+      if (event.data.size) chunks.push(event.data);
+    };
+    recorder.start();
+    await wait(Math.max(1, project.exportSettings.duration) * 1000);
+    await new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+      recorder.stop();
+    });
+    download(new Blob(chunks, { type: "video/webm" }), "shader-studio.webm");
+    setExportStatus("idle");
+  }
+
+  async function exportWebMWithWebCodecs(canvas: HTMLCanvasElement) {
+    const codecs = getWebCodecs();
+    if (!codecs) return;
+
+    setExportStatus("encoding webm");
+    const fps = project.exportSettings.fps;
+    const totalSec = Math.max(1, project.exportSettings.duration);
+    const frameCount = Math.max(2, Math.round(totalSec * fps));
+    const picked = await pickEncoderConfig(canvas.width, canvas.height, fps);
+    if (!picked) {
+      await exportWebMWithRecorder(canvas);
+      return;
+    }
+
+    const encodedFrames: EncodedFrame[] = [];
+    let encodeError: Error | null = null;
+    const encoder = new codecs.VideoEncoder({
+      output(chunk) {
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        encodedFrames.push({
+          data,
+          timestampMs: chunk.timestamp / 1000,
+          key: chunk.type === "key",
+        });
+      },
+      error(error) {
+        encodeError = error;
+      },
+    });
+
+    encoder.configure(picked.config);
+    const usPerFrame = 1_000_000 / fps;
+
+    for (let frame = 0; frame < frameCount; frame += 1) {
+      if (encodeError) break;
+      renderOnce((frame / fps) * 1000);
+      const videoFrame = new codecs.VideoFrame(canvas, {
+        timestamp: Math.round(frame * usPerFrame),
+        duration: Math.round(usPerFrame),
+      });
+      encoder.encode(videoFrame, { keyFrame: frame % (fps * 2) === 0 });
+      videoFrame.close();
+      while (encoder.encodeQueueSize > 2) await wait(2);
+      if (frame % 8 === 7) await wait(0);
+    }
+
+    if (!encodeError) await encoder.flush();
+    encoder.close();
+
+    if (encodeError || !encodedFrames.length) {
+      setExportStatus("webm failed");
+      return;
+    }
+
+    const webm = muxWebM({
+      codecId: picked.codecId,
+      width: canvas.width,
+      height: canvas.height,
+      durationMs: totalSec * 1000,
+      frames: encodedFrames,
+    });
+    download(new Blob([webm], { type: "video/webm" }), "shader-studio.webm");
+    setExportStatus("idle");
+  }
+
+  async function exportAnimatedGif() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setExportStatus("encoding gif");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    const fps = Math.min(12, project.exportSettings.fps);
+    const frames = Math.min(72, Math.max(2, Math.round(project.exportSettings.duration * fps)));
+    const captured: Uint8ClampedArray[] = [];
+    for (let frame = 0; frame < frames; frame += 1) {
+      renderOnce((frame / fps) * 1000);
+      captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, canvas.width, canvas.height).data));
+      await wait(0);
+    }
+    const gif = encodeGif(captured, canvas.width, canvas.height, fps);
+    download(new Blob([gif], { type: "image/gif" }), "shader-studio.gif");
+    setExportStatus("idle");
+  }
+
+  async function copyProjectJson() {
+    await navigator.clipboard.writeText(serializeProject(project));
+    setExportStatus("json copied");
+    window.setTimeout(() => setExportStatus("idle"), 1200);
+  }
+
+  function randomizeSelected() {
+    if (!selectedLayer || !selectedModule) return;
+    const params = Object.fromEntries(
+      selectedModule.params.map((param) => {
+        if (param.kind === "number") {
+          const min = param.min ?? 0;
+          const max = param.max ?? 1;
+          const step = param.step ?? 0.01;
+          return [param.key, Math.round((min + Math.random() * (max - min)) / step) * step];
+        }
+        if (param.kind === "select" && param.options?.length) {
+          return [param.key, param.options[Math.floor(Math.random() * param.options.length)].value];
+        }
+        return [param.key, selectedLayer.params[param.key]];
+      }),
+    );
+    patchSelectedLayer({ params });
+  }
+
+  return (
+    <main className="studio-shell">
+      <section className="studio-pane left-pane" aria-label="Media and layers">
+        <div className="brand-block">
+          <h1>Shader Studio</h1>
+          <span>V1</span>
+        </div>
+
+        <div className="tool-row">
+          <input
+            ref={fileInputRef}
+            className="sr-only"
+            type="file"
+            accept="image/*,video/*"
+            onChange={handleMediaFile}
+          />
+          <button className="tool-button wide" type="button" onClick={() => fileInputRef.current?.click()}>
+            <Upload size={16} />
+            <span>Media</span>
+          </button>
+          <button className="tool-button" type="button" onClick={() => setIsPlaying((value) => !value)} aria-label={isPlaying ? "Pause preview" : "Play preview"}>
+            {isPlaying ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
+        </div>
+
+        <dl className="media-meta">
+          <div>
+            <dt>Source</dt>
+            <dd>{project.media.name}</dd>
+          </div>
+          <div>
+            <dt>GPU</dt>
+            <dd>{gpu.hasWebGL2 ? `${gpu.maxTextureSize}px / ${gpu.maxTextureUnits} tex` : "WebGL2 unavailable"}</dd>
+          </div>
+        </dl>
+
+        <div className="module-grid" aria-label="Add transform">
+          {modules.map((transform) => (
+            <button
+              key={transform.id}
+              className="module-button"
+              type="button"
+              onClick={() => handleAddLayer(transform.id)}
+              aria-label={`Add ${transform.label}`}
+              title={`${transform.label} from ${transform.sourceRepo}`}
+            >
+              <Plus size={14} />
+              <span>{transform.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="layer-tools">
+          <button className="icon-button" type="button" aria-label="Move selected layer up" onClick={() => handleMoveLayer(-1)}>
+            <ArrowUp size={16} />
+          </button>
+          <button className="icon-button" type="button" aria-label="Move selected layer down" onClick={() => handleMoveLayer(1)}>
+            <ArrowDown size={16} />
+          </button>
+          <button className="icon-button danger" type="button" aria-label="Delete selected layer" onClick={handleDeleteLayer}>
+            <Trash2 size={16} />
+          </button>
+        </div>
+
+        <div className="layer-list">
+          {project.layers.map((layer, index) => {
+            const transform = modules.find((candidate) => candidate.id === layer.moduleId);
+            return (
+              <button
+                key={layer.id}
+                type="button"
+                className={`layer-row ${layer.id === selectedLayer?.id ? "selected" : ""}`}
+                onClick={() => setSelectedLayerId(layer.id)}
+              >
+                <span className="layer-index">{String(index + 1).padStart(2, "0")}</span>
+                <span>{transform?.label ?? layer.moduleId}</span>
+                <span className="layer-mode">{layer.blendMode}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="preview-pane" aria-label="Live preview">
+        <div className="preview-toolbar">
+          <div>
+            <span className="metric">{project.canvas.width}x{project.canvas.height}</span>
+            <span className="metric">scale {project.canvas.previewScale.toFixed(2)}</span>
+            <span className="metric">cost {budget.totalCost}</span>
+          </div>
+          <button className="icon-button" type="button" onClick={() => renderOnce(performance.now())} aria-label="Refresh preview">
+            <RefreshCw size={16} />
+          </button>
+        </div>
+        <div className="canvas-stage">
+          <canvas ref={canvasRef} aria-label="Shader Studio preview canvas" />
+        </div>
+        <div className="warning-strip" aria-live="polite">
+          {budget.warnings.length ? (
+            budget.warnings.slice(0, 3).map((warning) => (
+              <span key={warning}>
+                <AlertTriangle size={14} />
+                {warning}
+              </span>
+            ))
+          ) : (
+            <span>preview nominal</span>
+          )}
+        </div>
+      </section>
+
+      <section className="studio-pane right-pane" aria-label="Parameters and export">
+        <div className="section-head">
+          <h2>{selectedModule?.label ?? "Layer"}</h2>
+          <button className="icon-button" type="button" onClick={randomizeSelected} aria-label="Randomize selected layer">
+            <RefreshCw size={16} />
+          </button>
+        </div>
+
+        {selectedLayer && (
+          <div className="control-group">
+            <ToggleRow
+              label="Enabled"
+              checked={selectedLayer.enabled}
+              onChange={(enabled) => patchSelectedLayer({ enabled })}
+            />
+            <RangeRow
+              id="layer-opacity"
+              label="Opacity"
+              value={selectedLayer.opacity}
+              min={0}
+              max={1}
+              step={0.01}
+              title="Layer: changes how strongly this layer composites into the stack."
+              onChange={(opacity) => patchSelectedLayer({ opacity })}
+            />
+            <label className="control-row" htmlFor="blend-mode" title="Layer: changes how this layer mathematically combines with the previous output.">
+              <span>Blend mode</span>
+              <select
+                id="blend-mode"
+                aria-label="Blend mode"
+                value={selectedLayer.blendMode}
+                onChange={(event) => patchSelectedLayer({ blendMode: event.target.value as BlendMode })}
+              >
+                {blendModes.map((mode) => (
+                  <option key={mode.value} value={mode.value}>{mode.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        <div className="control-group parameter-scroll">
+          {selectedModule?.params.map((param) => (
+            <ParamControl
+              key={param.key}
+              param={param}
+              value={selectedLayer?.params[param.key] ?? param.defaultValue}
+              onChange={(value) => updateParam(param, value)}
+            />
+          ))}
+        </div>
+
+        <div className="control-group">
+          <label className="control-row" htmlFor="aspect-preset" title="Canvas: changes the preview aspect ratio.">
+            <span>Aspect</span>
+            <select
+              id="aspect-preset"
+              value={project.canvas.aspect}
+              onChange={(event) => handleAspectChange(event.target.value as AspectPreset)}
+            >
+              {aspectOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <NumberRow label="Canvas W" value={project.canvas.width} min={256} max={3840} step={2} onChange={(value) => handleCanvasSize("width", value)} />
+          <NumberRow label="Canvas H" value={project.canvas.height} min={256} max={3840} step={2} onChange={(value) => handleCanvasSize("height", value)} />
+          <RangeRow
+            id="preview-scale"
+            label="Preview scale"
+            value={project.canvas.previewScale}
+            min={0.25}
+            max={1}
+            step={0.05}
+            title="Canvas: lowers live preview resolution while preserving export dimensions."
+            onChange={(previewScale) => setProject((current) => ({ ...current, canvas: { ...current.canvas, previewScale } }))}
+          />
+        </div>
+
+        <div className="control-group">
+          <label className="control-row" htmlFor="export-format" title="Export: sets the next file format. MP4 is intentionally not listed as a reliable v1 target.">
+            <span>Format</span>
+            <select
+              id="export-format"
+              value={project.exportSettings.format}
+              onChange={(event) => setProject((current) => ({
+                ...current,
+                exportSettings: { ...current.exportSettings, format: event.target.value as ExportFormatId },
+              }))}
+            >
+              {exportFormats.map((format) => (
+                <option key={format.id} value={format.id}>{format.label}</option>
+              ))}
+            </select>
+          </label>
+          <NumberRow label="Export W" value={project.exportSettings.width} min={256} max={3840} step={2} onChange={(value) => handleExportSize("width", value)} />
+          <NumberRow label="Export H" value={project.exportSettings.height} min={256} max={3840} step={2} onChange={(value) => handleExportSize("height", value)} />
+          <NumberRow label="Seconds" value={project.exportSettings.duration} min={1} max={20} step={1} onChange={(value) => setProject((current) => ({ ...current, exportSettings: { ...current.exportSettings, duration: value } }))} />
+        </div>
+
+        <div className="export-grid">
+          <button className="tool-button" type="button" onClick={() => exportImage("png")} aria-label="Export PNG">
+            <Camera size={16} />
+            <span>PNG</span>
+          </button>
+          <button className="tool-button" type="button" onClick={() => exportImage("webp")} aria-label="Export WebP">
+            <ImageIcon size={16} />
+            <span>WebP</span>
+          </button>
+          <button className="tool-button" type="button" onClick={exportWebM} aria-label="Export WebM">
+            <Film size={16} />
+            <span>WebM</span>
+          </button>
+          <button className="tool-button" type="button" onClick={exportAnimatedGif} aria-label="Export GIF">
+            <Download size={16} />
+            <span>GIF</span>
+          </button>
+          <button className="tool-button wide" type="button" onClick={copyProjectJson} aria-label="Copy project JSON">
+            <Copy size={16} />
+            <span>JSON</span>
+          </button>
+        </div>
+        <div className="status-line">{exportStatus}</div>
+      </section>
+    </main>
+  );
+}
+
+function ParamControl({
+  param,
+  value,
+  onChange,
+}: {
+  param: ParamDefinition;
+  value: unknown;
+  onChange: (value: string) => void;
+}) {
+  const id = `param-${param.key}`;
+  if (param.kind === "number") {
+    return (
+      <RangeRow
+        id={id}
+        label={param.label}
+        value={Number(value)}
+        min={param.min ?? 0}
+        max={param.max ?? 1}
+        step={param.step ?? 0.01}
+        title={param.tooltip}
+        onChange={(next) => onChange(String(next))}
+      />
+    );
+  }
+
+  if (param.kind === "color") {
+    return (
+      <label className="control-row" htmlFor={id} title={param.tooltip}>
+        <span>{param.label}</span>
+        <input id={id} type="color" value={String(value)} onChange={(event) => onChange(event.target.value)} />
+      </label>
+    );
+  }
+
+  if (param.kind === "select") {
+    return (
+      <label className="control-row" htmlFor={id} title={param.tooltip}>
+        <span>{param.label}</span>
+        <select id={id} value={String(value)} onChange={(event) => onChange(event.target.value)}>
+          {param.options?.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
+  return (
+    <label className="control-row" htmlFor={id} title={param.tooltip}>
+      <span>{param.label}</span>
+      <input id={id} type="text" value={String(value)} onChange={(event) => onChange(event.target.value)} />
+    </label>
+  );
+}
+
+function ToggleRow({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="control-row">
+      <span>{label}</span>
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+    </label>
+  );
+}
+
+function RangeRow({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  title,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  title: string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="control-row stacked" htmlFor={id} title={title}>
+      <span>
+        {label}
+        <b>{Number(value).toFixed(step >= 1 ? 0 : 2)}</b>
+      </span>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={Number(value)}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+    </label>
+  );
+}
+
+function NumberRow({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  const id = `number-${label.toLowerCase().replace(/\s+/g, "-")}`;
+  return (
+    <label className="control-row" htmlFor={id}>
+      <span>{label}</span>
+      <input
+        id={id}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+    </label>
+  );
+}
+
+function download(blob: Blob, filename: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+}
+
+function wait(ms: number) {
+  return new Promise<void>((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+type VideoEncoderConfigLike = {
+  codec: string;
+  width: number;
+  height: number;
+  bitrate: number;
+  framerate: number;
+};
+
+type EncodedVideoChunkLike = {
+  byteLength: number;
+  timestamp: number;
+  type: "key" | "delta";
+  copyTo(destination: Uint8Array): void;
+};
+
+type VideoEncoderLike = {
+  encodeQueueSize: number;
+  configure(config: VideoEncoderConfigLike): void;
+  encode(frame: VideoFrameLike, options?: { keyFrame?: boolean }): void;
+  flush(): Promise<void>;
+  close(): void;
+};
+
+type VideoFrameLike = {
+  close(): void;
+};
+
+type WebCodecsRuntime = {
+  VideoEncoder: {
+    new (init: {
+      output: (chunk: EncodedVideoChunkLike) => void;
+      error: (error: Error) => void;
+    }): VideoEncoderLike;
+    isConfigSupported(config: VideoEncoderConfigLike): Promise<{ supported: boolean }>;
+  };
+  VideoFrame: new (
+    source: HTMLCanvasElement,
+    init: { timestamp: number; duration: number },
+  ) => VideoFrameLike;
+};
+
+function canUseWebCodecs() {
+  return Boolean(getWebCodecs());
+}
+
+function getWebCodecs(): WebCodecsRuntime | null {
+  const candidate = window as unknown as Partial<WebCodecsRuntime>;
+  if (!candidate.VideoEncoder || !candidate.VideoFrame) return null;
+  return candidate as WebCodecsRuntime;
+}
+
+async function pickEncoderConfig(width: number, height: number, fps: number) {
+  const codecs = getWebCodecs();
+  if (!codecs) return null;
+  const candidates: { codec: string; codecId: "V_VP8" | "V_VP9" }[] = [
+    { codec: "vp09.00.10.08", codecId: "V_VP9" },
+    { codec: "vp8", codecId: "V_VP8" },
+  ];
+
+  for (const candidate of candidates) {
+    const config = {
+      codec: candidate.codec,
+      width,
+      height,
+      bitrate: bitrateFor(width, height, fps),
+      framerate: fps,
+    };
+    try {
+      const support = await codecs.VideoEncoder.isConfigSupported(config);
+      if (support.supported) return { config, codecId: candidate.codecId };
+    } catch {
+      // Try the next candidate.
+    }
+  }
+
+  return null;
+}
+
+function bitrateFor(width: number, height: number, fps: number) {
+  const pixels = width * height;
+  const base = pixels >= 1920 * 1080 ? 9_000_000 : pixels >= 1280 * 720 ? 6_000_000 : 3_500_000;
+  return fps >= 60 ? Math.round(base * 1.4) : base;
+}

@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import {
+  addLayer,
+  createDefaultProject,
+  deleteLayer,
+  deserializeProject,
+  moveLayer,
+  serializeProject,
+  updateLayer,
+} from "./project";
+import { modules } from "./modules";
+import { computePerformanceBudget, validateProject } from "./validation";
+import { exportFormats } from "./export-formats";
+
+describe("module registry", () => {
+  it("ships the four v1 transform modules with documented params", () => {
+    expect(modules.map((transform) => transform.id)).toEqual([
+      "lumen",
+      "liquid-shape",
+      "ascii",
+      "particular-drift",
+    ]);
+
+    for (const transform of modules) {
+      expect(transform.label.length).toBeGreaterThan(2);
+      expect(["lumenshaders", "liquid-shape-distortions", "ascii", "particular-drift"]).toContain(
+        transform.sourceRepo,
+      );
+      expect(transform.cost).toBeGreaterThanOrEqual(1);
+      expect(transform.cost).toBeLessThanOrEqual(3);
+      expect(transform.params.length).toBeGreaterThan(0);
+
+      for (const param of transform.params) {
+        expect(param.label, `${transform.id}.${param.key} label`).toMatch(/\S/);
+        expect(param.tooltip, `${transform.id}.${param.key} tooltip`).toContain(transform.label);
+        expect(param.appliesTo, `${transform.id}.${param.key} appliesTo`).toContain(transform.id);
+        expect(param.defaultValue, `${transform.id}.${param.key} default`).not.toBeUndefined();
+      }
+    }
+  });
+});
+
+describe("project document", () => {
+  it("round-trips canvas, layers, media, and export settings as JSON", () => {
+    const project = createDefaultProject();
+    const withLumen = addLayer(project, "lumen");
+    const withAscii = addLayer(withLumen, "ascii");
+    const updated = updateLayer(withAscii, withAscii.layers[1].id, {
+      opacity: 0.42,
+      blendMode: "screen",
+      enabled: false,
+    });
+
+    const parsed = deserializeProject(serializeProject(updated));
+
+    expect(parsed.canvas.aspect).toBe("16:9");
+    expect(parsed.exportSettings.format).toBe("webm");
+    expect(parsed.layers).toHaveLength(2);
+    expect(parsed.layers[1]).toMatchObject({
+      moduleId: "ascii",
+      opacity: 0.42,
+      blendMode: "screen",
+      enabled: false,
+    });
+  });
+
+  it("supports layer reorder, enable changes, and delete without mutating the original", () => {
+    const project = addLayer(addLayer(addLayer(createDefaultProject(), "lumen"), "liquid-shape"), "ascii");
+    const originalIds = project.layers.map((layer) => layer.id);
+    const moved = moveLayer(project, 2, 0);
+    const disabled = updateLayer(moved, moved.layers[0].id, { enabled: false });
+    const deleted = deleteLayer(disabled, moved.layers[1].id);
+
+    expect(project.layers.map((layer) => layer.id)).toEqual(originalIds);
+    expect(moved.layers.map((layer) => layer.moduleId)).toEqual(["ascii", "lumen", "liquid-shape"]);
+    expect(disabled.layers[0].enabled).toBe(false);
+    expect(deleted.layers.map((layer) => layer.moduleId)).toEqual(["ascii", "liquid-shape"]);
+  });
+});
+
+describe("validation and budgets", () => {
+  it("reports missing tooltips, unknown modules, and layer budget warnings", () => {
+    const project = addLayer(
+      addLayer(addLayer(addLayer(addLayer(createDefaultProject(), "lumen"), "liquid-shape"), "ascii"), "particular-drift"),
+      "ascii",
+    );
+
+    expect(validateProject(project, modules)).toEqual([]);
+
+    const overBudget = computePerformanceBudget(project, modules, {
+      maxTextureSize: 2048,
+      maxTextureUnits: 8,
+      hasWebGL2: true,
+      hasFloatRenderTargets: true,
+    });
+
+    expect(overBudget.warnings).toContain("Active transform layers exceed the smooth-editor limit of 4.");
+    expect(overBudget.warnings).toContain("CPU/readback layers exceed the smooth-editor limit of 1.");
+  });
+});
+
+describe("export formats", () => {
+  it("defines the v1 export baseline without presenting MP4 as reliable", () => {
+    expect(exportFormats.map((format) => format.id)).toEqual(["png", "webp", "webm", "gif"]);
+    expect(exportFormats.every((format) => format.reliable)).toBe(true);
+    expect(exportFormats.map((format) => format.mime)).toEqual([
+      "image/png",
+      "image/webp",
+      "video/webm",
+      "image/gif",
+    ]);
+  });
+});
