@@ -33,6 +33,16 @@ export interface RenderContext {
   previewScale: number;
 }
 
+export interface RenderTime {
+  previewTimeMs: number;
+  exportTimeMs: number;
+  elapsedSec: number;
+  mediaTimeSec: number;
+  loopPhase: number;
+  frame: number;
+  isExport: boolean;
+}
+
 export interface TransformInstance {
   dispose(): void;
 }
