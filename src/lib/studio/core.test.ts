@@ -4,6 +4,7 @@ import {
   createDefaultProject,
   deleteLayer,
   deserializeProject,
+  insertLayer,
   moveLayer,
   serializeProject,
   updateLayer,
@@ -173,6 +174,14 @@ describe("project document", () => {
     expect(moved.layers.map((layer) => layer.moduleId)).toEqual(["ascii", "lumen", "liquid-shape"]);
     expect(disabled.layers[0].enabled).toBe(false);
     expect(deleted.layers.map((layer) => layer.moduleId)).toEqual(["ascii", "liquid-shape"]);
+  });
+
+  it("inserts preparation layers before existing shader layers", () => {
+    const project = addLayer(addLayer(createDefaultProject(), "lumen"), "liquid-shape");
+    const prepared = insertLayer(project, "media-prep", 0);
+
+    expect(project.layers.map((layer) => layer.moduleId)).toEqual(["lumen", "liquid-shape"]);
+    expect(prepared.layers.map((layer) => layer.moduleId)).toEqual(["media-prep", "lumen", "liquid-shape"]);
   });
 });
 

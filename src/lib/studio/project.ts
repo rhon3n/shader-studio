@@ -59,6 +59,15 @@ export function addLayer(project: StudioProject, moduleId: string): StudioProjec
   };
 }
 
+export function insertLayer(project: StudioProject, moduleId: string, index: number): StudioProject {
+  const layers = [...project.layers];
+  const safeIndex = Number.isFinite(index)
+    ? Math.max(0, Math.min(layers.length, Math.trunc(index)))
+    : layers.length;
+  layers.splice(safeIndex, 0, createLayer(moduleId));
+  return { ...project, layers };
+}
+
 export function updateLayer(
   project: StudioProject,
   layerIdToUpdate: string,

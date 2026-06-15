@@ -26,6 +26,7 @@ import {
   addLayer,
   createDefaultProject,
   deleteLayer,
+  insertLayer,
   moveLayer,
   serializeProject,
   updateLayer,
@@ -87,6 +88,8 @@ interface DeterministicVideoState {
 function seededProject() {
   return addLayer(addLayer(createDefaultProject(), "lumen"), "liquid-shape");
 }
+
+const upstreamModuleIds = new Set(["media-prep"]);
 
 export function StudioShell() {
   const [project, setProject] = useState<StudioProject>(seededProject);
@@ -166,8 +169,11 @@ export function StudioShell() {
 
   function handleAddLayer(moduleId: string) {
     setProject((current) => {
-      const next = addLayer(current, moduleId);
-      setSelectedLayerId(next.layers[next.layers.length - 1].id);
+      const insertIndex = defaultInsertIndexForModule(moduleId, current.layers);
+      const next = insertIndex === current.layers.length
+        ? addLayer(current, moduleId)
+        : insertLayer(current, moduleId, insertIndex);
+      setSelectedLayerId(next.layers[insertIndex]?.id ?? next.layers[next.layers.length - 1]?.id ?? "");
       return next;
     });
   }
@@ -1051,6 +1057,12 @@ function layerFlowTitle(index: number, layerCount: number) {
   if (index === 0) return "This layer receives the uploaded media or generated base and sends its result to the next layer.";
   if (index === layerCount - 1) return "This layer receives the previous layer output and sends its result to final output.";
   return "This layer receives the previous layer output and sends its result to the next layer.";
+}
+
+function defaultInsertIndexForModule(moduleId: string, layers: LayerConfig[]) {
+  if (!upstreamModuleIds.has(moduleId)) return layers.length;
+  const firstEffectIndex = layers.findIndex((layer) => !upstreamModuleIds.has(layer.moduleId));
+  return firstEffectIndex === -1 ? layers.length : firstEffectIndex;
 }
 
 function videoElementFromMedia(media: MediaSourceState) {

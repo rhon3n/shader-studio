@@ -208,10 +208,13 @@ test("source media framing controls change uploaded media composition", async ({
   }).not.toBe(before);
 });
 
-test("media prep parameters visibly change the current layer output", async ({ page }) => {
+test("media prep inserts before shaders and visibly changes downstream output", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Add Media Prep/i }).click();
   await expect(page.getByRole("heading", { name: "Media Prep" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /01 Media Prep normal/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /02 Lumen normal/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /03 Liquid Shape normal/i })).toBeVisible();
   const before = await canvasChecksum(page);
   await setRange(page, "Hue Shift", "120");
   await setRange(page, "Contrast", "2.4");
