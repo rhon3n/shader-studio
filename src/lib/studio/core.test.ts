@@ -38,14 +38,6 @@ describe("module registry", () => {
       }
     }
 
-    const lumen = modules.find((transform) => transform.id === "lumen");
-    expect(lumen?.params.some((param) => param.key === "inputMix")).toBe(true);
-
-    const ascii = modules.find((transform) => transform.id === "ascii");
-    expect(ascii?.params.map((param) => param.key)).toContain("sampleMode");
-    expect(ascii?.params.map((param) => param.key)).toContain("transparentBackground");
-    expect(ascii?.params.map((param) => param.key)).toContain("invert");
-    expect(ascii?.params.map((param) => param.key)).toContain("contrast");
   });
 
   it("groups every documented parameter for inspector rendering", () => {
@@ -78,6 +70,15 @@ describe("module registry", () => {
       expect(param?.tooltip).toMatch(/Liquid Shape:/);
       expect(param?.defaultValue).not.toBeUndefined();
     }
+
+    const lumen = modules.find((transform) => transform.id === "lumen");
+    expect(lumen?.params.some((param) => param.key === "inputMix")).toBe(true);
+
+    const ascii = modules.find((transform) => transform.id === "ascii");
+    expect(ascii?.params.map((param) => param.key)).toContain("sampleMode");
+    expect(ascii?.params.map((param) => param.key)).toContain("transparentBackground");
+    expect(ascii?.params.map((param) => param.key)).toContain("invert");
+    expect(ascii?.params.map((param) => param.key)).toContain("contrast");
   });
 });
 
