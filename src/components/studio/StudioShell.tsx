@@ -53,6 +53,14 @@ const blendModes: { label: string; value: BlendMode }[] = [
   { label: "Add", value: "add" },
 ];
 
+const paramGroupLabels = {
+  motion: "Motion",
+  shape: "Shape / Field",
+  color: "Color",
+  composite: "Composite",
+  advanced: "Advanced",
+} as const;
+
 const fallbackGpu: GpuCapabilities = {
   hasWebGL2: false,
   hasFloatRenderTargets: false,
@@ -620,14 +628,23 @@ export function StudioShell() {
         )}
 
         <div className="control-group parameter-scroll">
-          {selectedModule?.params.map((param) => (
-            <ParamControl
-              key={param.key}
-              param={param}
-              value={selectedLayer?.params[param.key] ?? param.defaultValue}
-              onChange={(value) => updateParam(param, value)}
-            />
-          ))}
+          {selectedModule && (Object.keys(paramGroupLabels) as Array<keyof typeof paramGroupLabels>).map((group) => {
+            const params = selectedModule.params.filter((param) => param.group === group);
+            if (!params.length) return null;
+            return (
+              <div className="param-section" key={group}>
+                <h3>{paramGroupLabels[group]}</h3>
+                {params.map((param) => (
+                  <ParamControl
+                    key={param.key}
+                    param={param}
+                    value={selectedLayer?.params[param.key] ?? param.defaultValue}
+                    onChange={(value) => updateParam(param, value)}
+                  />
+                ))}
+              </div>
+            );
+          })}
         </div>
 
         <div className="control-group">
@@ -750,6 +767,16 @@ function ParamControl({
           ))}
         </select>
       </label>
+    );
+  }
+
+  if (param.kind === "boolean") {
+    return (
+      <ToggleRow
+        label={param.label}
+        checked={value === true || value === "true"}
+        onChange={(checked) => onChange(String(checked))}
+      />
     );
   }
 

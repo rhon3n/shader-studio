@@ -139,6 +139,32 @@ describe("validation and budgets", () => {
     expect(overBudget.warnings).toContain("Active transform layers exceed the smooth-editor limit of 4.");
     expect(overBudget.warnings).toContain("CPU/readback layers exceed the smooth-editor limit of 1.");
   });
+
+  it("warns for v1.1 high-cost module settings", () => {
+    const project = addLayer(addLayer(createDefaultProject(), "liquid-shape"), "ascii");
+    const liquidId = project.layers[0].id;
+    const asciiId = project.layers[1].id;
+    const expensive = updateLayer(
+      updateLayer({
+        ...project,
+        exportSettings: { ...project.exportSettings, width: 3840, height: 2160 },
+        media: { kind: "video", name: "large.mov", width: 3840, height: 2160, duration: 2 },
+      }, liquidId, { params: { edgePull: 0.9 } }),
+      asciiId,
+      { params: { resolution: 160 } },
+    );
+
+    const budget = computePerformanceBudget(expensive, modules, {
+      maxTextureSize: 8192,
+      maxTextureUnits: 16,
+      hasWebGL2: true,
+      hasFloatRenderTargets: true,
+    });
+
+    expect(budget.warnings).toContain("High ASCII resolution at large export size may be slow.");
+    expect(budget.warnings).toContain("Liquid edge pull at high export scale may be slow.");
+    expect(budget.warnings).toContain("Large video sources may slow deterministic exports.");
+  });
 });
 
 describe("export formats", () => {

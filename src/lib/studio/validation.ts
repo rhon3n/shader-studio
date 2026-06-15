@@ -45,6 +45,7 @@ export function computePerformanceBudget(
   const particleLayers = activeModules.filter((transform) => transform.id === "particular-drift").length;
   const cpuReadbackLayers = activeModules.filter((transform) => transform.inputMode === "snapshot").length;
   const totalCost = activeModules.reduce((sum, transform) => sum + transform.cost, 0);
+  const exportPixels = project.exportSettings.width * project.exportSettings.height;
   const largestDimension = Math.max(project.canvas.width, project.canvas.height, project.exportSettings.width, project.exportSettings.height);
   const warnings: string[] = [];
 
@@ -71,6 +72,25 @@ export function computePerformanceBudget(
   }
   if (totalCost >= 9) {
     warnings.push("Layer cost is high; live preview scale has been reduced for smooth editing.");
+  }
+
+  const hasHighAscii = project.layers.some((layer) => {
+    const transform = modulesById.get(layer.moduleId);
+    return layer.enabled && transform?.id === "ascii" && Number(layer.params.resolution ?? 64) >= 140;
+  });
+  const hasLiquidEdgePull = project.layers.some((layer) => {
+    const transform = modulesById.get(layer.moduleId);
+    return layer.enabled && transform?.id === "liquid-shape" && Number(layer.params.edgePull ?? 0) >= 0.75;
+  });
+
+  if (hasHighAscii && exportPixels >= 1920 * 1080) {
+    warnings.push("High ASCII resolution at large export size may be slow.");
+  }
+  if (hasLiquidEdgePull && exportPixels >= 1920 * 1080) {
+    warnings.push("Liquid edge pull at high export scale may be slow.");
+  }
+  if (project.media.kind === "video" && (project.media.width ?? 0) * (project.media.height ?? 0) >= 1920 * 1080) {
+    warnings.push("Large video sources may slow deterministic exports.");
   }
 
   const recommendedPreviewScale = totalCost >= 9 || largestDimension > 2048 ? 0.45 : activeLayers >= 3 ? 0.65 : 1;
