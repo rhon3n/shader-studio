@@ -1,5 +1,5 @@
-import type { LayerConfig, StudioProject } from "./types";
-import { shaderUniformsForLayer, hexToRgb } from "./shader-params";
+import type { LayerConfig, RenderTime, StudioProject } from "./types";
+import { shaderUniformsForLayer } from "./shader-params";
 
 const vertexSource = `#version 300 es
 precision highp float;
@@ -10,18 +10,28 @@ void main() {
   gl_Position = vec4(a_position, 0.0, 1.0);
 }`;
 
-const fragmentSource = `#version 300 es
+export const fragmentSourceForTests = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 out vec4 outColor;
 uniform sampler2D u_input;
 uniform vec2 u_resolution;
 uniform float u_time;
+uniform float u_mediaTime;
+uniform float u_loop;
+uniform float u_frame;
 uniform float u_seed;
 uniform float u_mode;
 uniform float u_a;
 uniform float u_b;
 uniform float u_c;
+uniform float u_d;
+uniform float u_e;
+uniform float u_f;
+uniform float u_g;
+uniform float u_h;
+uniform float u_i;
+uniform float u_j;
 uniform int u_kind;
 uniform vec3 u_colorA;
 uniform vec3 u_colorB;
@@ -80,20 +90,58 @@ vec3 lumen(vec2 uv) {
   return grade(col, u_c);
 }
 
+float liquidEdge(vec2 uv) {
+  float l = dot(texture(u_input, clamp(uv + vec2(-0.002, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+  float r = dot(texture(u_input, clamp(uv + vec2(0.002, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+  float t = dot(texture(u_input, clamp(uv + vec2(0.0, -0.002), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+  float b = dot(texture(u_input, clamp(uv + vec2(0.0, 0.002), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+  return abs(r - l) + abs(b - t);
+}
+
+vec3 chromatic(vec2 uv, vec2 warp, float amount) {
+  vec2 split = normalize(warp + vec2(0.0001)) * amount;
+  float r = texture(u_input, clamp(uv + warp + split, 0.0, 1.0)).r;
+  float g = texture(u_input, clamp(uv + warp, 0.0, 1.0)).g;
+  float b = texture(u_input, clamp(uv + warp - split, 0.0, 1.0)).b;
+  return vec3(r, g, b);
+}
+
 vec3 liquid(vec2 uv) {
-  vec2 p = uv;
-  float t = u_time * max(u_a, 0.01);
-  float n = fbm(p * max(u_b, 0.2) + vec2(t, -t));
-  vec2 warp = vec2(
-    sin((p.y + n) * 16.0 + t * 2.0),
-    cos((p.x - n) * 14.0 - t * 2.3)
-  ) * 0.025 * max(u_c, 0.1);
-  vec3 inputColor = texture(u_input, clamp(p + warp, 0.0, 1.0)).rgb;
-  vec3 generated = mix(u_colorA, u_colorB, smoothstep(0.2, 0.9, n));
-  float shape = smoothstep(0.35, 0.7, abs(sin((p.x + p.y + n) * 12.0)));
-  vec3 col = mix(inputColor, generated, 0.5 + shape * 0.35);
-  col += generated * shape * 0.35;
-  return grade(col, 0.18);
+  vec2 aspect = vec2(u_resolution.x / max(u_resolution.y, 1.0), 1.0);
+  vec2 p = (uv - 0.5) * aspect;
+  float mode = floor(u_mode + 0.5);
+  float t = (u_time * max(u_a, 0.01) + u_mediaTime * 0.33 + u_loop * 6.283185) * max(u_e, 0.0);
+  float freq = max(u_b, 0.2);
+  float amp = max(u_c, 0.05);
+  float edge = liquidEdge(uv) * u_g;
+  float baseField = fbm(p * freq + vec2(t * 0.42, -t * 0.31) + edge);
+  float secondary = fbm((p + baseField) * (freq * 1.7) - vec2(t * 0.26, t * 0.21));
+  float ripple = sin(length(p) * (18.0 + amp * 4.0) - t * 4.0 + baseField * 5.0);
+  float cells = smoothstep(0.28, 0.82, abs(sin((p.x + secondary) * 9.0) * cos((p.y - baseField) * 11.0)));
+  float glass = smoothstep(0.12, 0.88, baseField + secondary * 0.55);
+  float field = baseField;
+  if (mode == 1.0) field = ripple * 0.5 + 0.5;
+  if (mode == 2.0) field = glass;
+  if (mode == 3.0) field = cells;
+
+  vec2 flow = vec2(
+    sin((p.y + field + edge) * (9.0 + amp) + t * 1.7),
+    cos((p.x - secondary - edge) * (8.0 + amp * 0.7) - t * 1.9)
+  );
+  flow += vec2(fbm(p * 3.0 + t), fbm(p * 3.0 - t)) - 0.5;
+  vec2 warp = flow * (0.012 + u_d * 0.075) + edge * 0.018;
+
+  vec3 inputColor = chromatic(uv, warp, u_j);
+  vec3 generated = mix(u_colorA, u_colorB, smoothstep(0.12, 0.94, field));
+  generated *= 0.75 + field * 0.65;
+  float sourceMix = clamp(u_f, 0.0, 1.0);
+  vec3 col = mix(generated, inputColor, sourceMix);
+  col = mix(col, col + generated * field, 0.28);
+  col = grade(col, u_h * 0.16);
+  float grainAmount = u_i;
+  float grain = hash(floor(uv * u_resolution.xy) + vec2(u_frame, u_seed)) - 0.5;
+  col += grain * grainAmount;
+  return max(col, 0.0);
 }
 
 void main() {
@@ -125,7 +173,7 @@ export class ShaderPass {
 
     const gl = this.gl;
     const vertex = this.compile(gl.VERTEX_SHADER, vertexSource);
-    const fragment = this.compile(gl.FRAGMENT_SHADER, fragmentSource);
+    const fragment = this.compile(gl.FRAGMENT_SHADER, fragmentSourceForTests);
     const program = gl.createProgram();
     const texture = gl.createTexture();
     if (!vertex || !fragment || !program || !texture) return;
@@ -149,11 +197,21 @@ export class ShaderPass {
       "u_input",
       "u_resolution",
       "u_time",
+      "u_mediaTime",
+      "u_loop",
+      "u_frame",
       "u_seed",
       "u_mode",
       "u_a",
       "u_b",
       "u_c",
+      "u_d",
+      "u_e",
+      "u_f",
+      "u_g",
+      "u_h",
+      "u_i",
+      "u_j",
       "u_kind",
       "u_colorA",
       "u_colorB",
@@ -174,11 +232,10 @@ export class ShaderPass {
     }
   }
 
-  render(layer: LayerConfig, input: HTMLCanvasElement, time: number) {
+  render(layer: LayerConfig, input: HTMLCanvasElement, time: RenderTime) {
     if (!this.gl || !this.program || !this.texture) return input;
 
     const gl = this.gl;
-    const params = layer.params;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(this.program);
     gl.activeTexture(gl.TEXTURE0);
@@ -192,28 +249,28 @@ export class ShaderPass {
 
     gl.uniform1i(this.uniforms.u_input, 0);
     gl.uniform2f(this.uniforms.u_resolution, this.canvas.width, this.canvas.height);
-    gl.uniform1f(this.uniforms.u_time, time);
-    gl.uniform1f(this.uniforms.u_seed, Number(params.seed ?? 1));
-    gl.uniform1f(this.uniforms.u_kind, layer.moduleId === "lumen" ? 0 : 1);
+    gl.uniform1f(this.uniforms.u_time, time.elapsedSec);
+    gl.uniform1f(this.uniforms.u_mediaTime, time.mediaTimeSec);
+    gl.uniform1f(this.uniforms.u_loop, time.loopPhase);
+    gl.uniform1f(this.uniforms.u_frame, time.frame);
 
-    if (layer.moduleId === "lumen") {
-      const modeMap: Record<string, number> = { chrome: 0, silk: 1, bloom: 2, glyphs: 3 };
-      gl.uniform1f(this.uniforms.u_mode, modeMap[String(params.mode)] ?? 0);
-      gl.uniform1f(this.uniforms.u_a, Number(params.scale ?? 1));
-      gl.uniform1f(this.uniforms.u_b, Number(params.warp ?? 0.6));
-      gl.uniform1f(this.uniforms.u_c, Number(params.glow ?? 0.2));
-      this.uniformColor("u_colorA", String(params.colorA ?? "#74f7ff"));
-      this.uniformColor("u_colorB", String(params.colorB ?? "#ff4fd8"));
-      this.uniformColor("u_background", String(params.background ?? "#070816"));
-    } else {
-      gl.uniform1f(this.uniforms.u_mode, 0);
-      gl.uniform1f(this.uniforms.u_a, Number(params.speed ?? 0.4));
-      gl.uniform1f(this.uniforms.u_b, Number(params.patternFreq ?? 0.5) * 2);
-      gl.uniform1f(this.uniforms.u_c, Number(params.patternAmp ?? 12) / 12);
-      this.uniformColor("u_colorA", String(params.tint ?? "#f7fbff"));
-      this.uniformColor("u_colorB", "#7afcff");
-      this.uniformColor("u_background", "#05060f");
-    }
+    const uniforms = shaderUniformsForLayer(layer);
+    gl.uniform1f(this.uniforms.u_seed, uniforms.seed);
+    gl.uniform1i(this.uniforms.u_kind, uniforms.kind);
+    gl.uniform1f(this.uniforms.u_mode, uniforms.mode);
+    gl.uniform1f(this.uniforms.u_a, uniforms.a);
+    gl.uniform1f(this.uniforms.u_b, uniforms.b);
+    gl.uniform1f(this.uniforms.u_c, uniforms.c);
+    gl.uniform1f(this.uniforms.u_d, uniforms.d);
+    gl.uniform1f(this.uniforms.u_e, uniforms.e);
+    gl.uniform1f(this.uniforms.u_f, uniforms.f);
+    gl.uniform1f(this.uniforms.u_g, uniforms.g);
+    gl.uniform1f(this.uniforms.u_h, uniforms.h);
+    gl.uniform1f(this.uniforms.u_i, uniforms.i);
+    gl.uniform1f(this.uniforms.u_j, uniforms.j);
+    this.uniformRgb("u_colorA", uniforms.colorA);
+    this.uniformRgb("u_colorB", uniforms.colorB);
+    this.uniformRgb("u_background", uniforms.background);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return this.canvas;
@@ -229,10 +286,9 @@ export class ShaderPass {
     return shader;
   }
 
-  private uniformColor(name: string, value: string) {
+  private uniformRgb(name: string, value: readonly [number, number, number]) {
     if (!this.gl) return;
-    const [r, g, b] = hexToRgb(value);
-    this.gl.uniform3f(this.uniforms[name], r, g, b);
+    this.gl.uniform3f(this.uniforms[name], value[0], value[1], value[2]);
   }
 }
 
@@ -278,7 +334,7 @@ export function renderStudioFrame(
     const layerCtx = required2d(layerCanvas);
 
     if (layer.moduleId === "lumen" || layer.moduleId === "liquid-shape") {
-      const shaderCanvas = shaderPass.render(layer, working, time * 0.001);
+      const shaderCanvas = shaderPass.render(layer, working, renderTimeFromMilliseconds(time));
       layerCtx.drawImage(shaderCanvas, 0, 0, width, height);
     } else if (layer.moduleId === "ascii") {
       renderAscii(layer, working, layerCtx, width, height, time);
@@ -296,6 +352,20 @@ export function renderStudioFrame(
   const output = required2d(canvas);
   output.clearRect(0, 0, width, height);
   output.drawImage(working, 0, 0);
+}
+
+function renderTimeFromMilliseconds(timeMs: number): RenderTime {
+  const loopMs = 6000;
+  const normalizedMs = ((timeMs % loopMs) + loopMs) % loopMs;
+  return {
+    previewTimeMs: timeMs,
+    exportTimeMs: timeMs,
+    elapsedSec: timeMs / 1000,
+    mediaTimeSec: 0,
+    loopPhase: normalizedMs / loopMs,
+    frame: Math.floor(timeMs / (1000 / 60)),
+    isExport: false,
+  };
 }
 
 function drawBase(ctx: CanvasRenderingContext2D, width: number, height: number, media: MediaSourceState, time: number) {

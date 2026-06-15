@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LayerConfig } from "./types";
+import { fragmentSourceForTests } from "./renderer";
 import { shaderUniformsForLayer } from "./shader-params";
 
 function layer(moduleId: string, params: Record<string, unknown>): LayerConfig {
@@ -105,5 +106,16 @@ describe("shader uniform mapping", () => {
     expect(uniforms.colorA).toEqual([1, 1, 1]);
     expect(uniforms.colorB).toEqual([0.47843137254901963, 0.9882352941176471, 1]);
     expect(uniforms.background).toEqual([0.0196078431372549, 0.023529411764705882, 0.058823529411764705]);
+  });
+});
+
+describe("renderer shader source", () => {
+  it("contains v1.1 Liquid media-reactive controls", () => {
+    expect(fragmentSourceForTests).toContain("liquidEdge");
+    expect(fragmentSourceForTests).toContain("chromatic");
+    expect(fragmentSourceForTests).toContain("grainAmount");
+    expect(fragmentSourceForTests).toContain("u_loop");
+    expect(fragmentSourceForTests).toContain("u_mediaTime");
+    expect(fragmentSourceForTests).toContain("u_frame");
   });
 });
