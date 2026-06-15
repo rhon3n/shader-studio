@@ -5,6 +5,9 @@ const extraAllowedDevOrigins =
     .map((origin) => origin.trim())
     .filter(Boolean) ?? [];
 
+const isGithubPages = process.env.GITHUB_PAGES === "true";
+const githubPagesBasePath = "/shader-studio";
+
 const nextConfig: NextConfig = {
   allowedDevOrigins: [
     "127.0.0.1",
@@ -13,6 +16,9 @@ const nextConfig: NextConfig = {
     "**.ts.net",
     ...extraAllowedDevOrigins,
   ],
+  assetPrefix: isGithubPages ? githubPagesBasePath : undefined,
+  basePath: isGithubPages ? githubPagesBasePath : undefined,
+  output: isGithubPages ? "export" : undefined,
 };
 
 export default nextConfig;
