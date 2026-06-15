@@ -161,9 +161,11 @@ describe("validation and budgets", () => {
       hasFloatRenderTargets: true,
     });
 
-    expect(budget.warnings).toContain("High ASCII resolution at large export size may be slow.");
-    expect(budget.warnings).toContain("Liquid edge pull at high export scale may be slow.");
-    expect(budget.warnings).toContain("Large video sources may slow deterministic exports.");
+    expect(budget.warnings).toEqual([
+      "High ASCII resolution at large export size may be slow.",
+      "Liquid edge pull at high export scale may be slow.",
+      "Large video sources may slow deterministic exports.",
+    ]);
   });
 });
 
