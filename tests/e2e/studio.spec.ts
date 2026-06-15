@@ -225,6 +225,48 @@ test("media prep inserts before shaders and visibly changes downstream output", 
   }).not.toBe(before);
 });
 
+test("media prep color controls work as a standalone layer without canvas filters", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(CanvasRenderingContext2D.prototype, "filter", {
+      configurable: true,
+      get() {
+        return "none";
+      },
+      set() {
+        return undefined;
+      },
+    });
+  });
+
+  await page.goto("/");
+  await uploadGeneratedImage(page);
+  await expect(page.getByText("shader-studio-frame-test.png")).toBeVisible();
+  await page.getByRole("button", { name: /Delete selected layer/i }).click();
+  await page.getByRole("button", { name: /Delete selected layer/i }).click();
+  await page.getByRole("button", { name: /Add Media Prep/i }).click();
+  await expect(page.getByRole("heading", { name: "Media Prep" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /01 Media Prep normal/i })).toBeVisible();
+
+  await setRange(page, "Warp", "0");
+  await setRange(page, "Clarity", "0");
+  await setRange(page, "Grain", "0");
+  await setRange(page, "Vignette", "0");
+  await setRange(page, "Brightness", "1");
+  await setRange(page, "Contrast", "1");
+  await setRange(page, "Saturation", "1");
+  await setRange(page, "Hue Shift", "0");
+  await page.waitForTimeout(100);
+  const neutral = await canvasChecksum(page);
+
+  await setRange(page, "Brightness", "1.8");
+  await setRange(page, "Contrast", "2.6");
+  await setRange(page, "Saturation", "0.25");
+  await expect.poll(async () => canvasChecksum(page), {
+    intervals: [50, 100, 250],
+    timeout: 2_000,
+  }).not.toBe(neutral);
+});
+
 test("particular drift can capture a deterministic snapshot", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Add Particular Drift/i }).click();

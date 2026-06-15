@@ -395,23 +395,14 @@ function renderMediaPrep(
 
   prepCtx.fillStyle = "#05070f";
   prepCtx.fillRect(0, 0, width, height);
-  prepCtx.filter = `brightness(${brightness}) contrast(${contrast}) saturate(${saturation}) hue-rotate(${hueShift}deg)`;
   drawWarped(prepCtx, input, width, height, warp, time);
-  prepCtx.filter = "none";
-
-  if (clarity > 0) {
-    const clarityCanvas = document.createElement("canvas");
-    clarityCanvas.width = width;
-    clarityCanvas.height = height;
-    const clarityCtx = required2d(clarityCanvas);
-    clarityCtx.filter = `contrast(${1 + clarity * 2.2}) saturate(${1 + clarity * 0.35})`;
-    clarityCtx.drawImage(prepared, 0, 0);
-    prepCtx.save();
-    prepCtx.globalAlpha = clarity * 0.28;
-    prepCtx.globalCompositeOperation = "overlay";
-    prepCtx.drawImage(clarityCanvas, 0, 0);
-    prepCtx.restore();
-  }
+  applyMediaPrepPixels(prepCtx, width, height, {
+    brightness,
+    clarity,
+    contrast,
+    hueShift,
+    saturation,
+  });
 
   if (grain > 0) {
     drawDeterministicGrain(prepCtx, width, height, grain, time);
@@ -428,6 +419,102 @@ function renderMediaPrep(
   }
 
   ctx.drawImage(prepared, 0, 0);
+}
+
+interface MediaPrepPixelParams {
+  brightness: number;
+  clarity: number;
+  contrast: number;
+  hueShift: number;
+  saturation: number;
+}
+
+function applyMediaPrepPixels(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  params: MediaPrepPixelParams,
+) {
+  const image = ctx.getImageData(0, 0, width, height);
+  const data = image.data;
+  const hueRadians = params.hueShift * (Math.PI / 180);
+  const hueCos = Math.cos(hueRadians);
+  const hueSin = Math.sin(hueRadians);
+  const shouldRotateHue = Math.abs(params.hueShift) > 0.001;
+
+  for (let index = 0; index < data.length; index += 4) {
+    let red = data[index] / 255;
+    let green = data[index + 1] / 255;
+    let blue = data[index + 2] / 255;
+
+    red = (red * params.brightness - 0.5) * params.contrast + 0.5;
+    green = (green * params.brightness - 0.5) * params.contrast + 0.5;
+    blue = (blue * params.brightness - 0.5) * params.contrast + 0.5;
+
+    const luma = red * 0.299 + green * 0.587 + blue * 0.114;
+    red = luma + (red - luma) * params.saturation;
+    green = luma + (green - luma) * params.saturation;
+    blue = luma + (blue - luma) * params.saturation;
+
+    if (shouldRotateHue) {
+      const rotated = hueRotate(red, green, blue, hueCos, hueSin);
+      red = rotated[0];
+      green = rotated[1];
+      blue = rotated[2];
+    }
+
+    data[index] = byteFromUnit(red);
+    data[index + 1] = byteFromUnit(green);
+    data[index + 2] = byteFromUnit(blue);
+  }
+
+  if (params.clarity > 0) {
+    applyClarity(data, width, height, params.clarity);
+  }
+
+  ctx.putImageData(image, 0, 0);
+}
+
+function hueRotate(red: number, green: number, blue: number, hueCos: number, hueSin: number) {
+  return [
+    red * (0.213 + hueCos * 0.787 - hueSin * 0.213)
+      + green * (0.715 - hueCos * 0.715 - hueSin * 0.715)
+      + blue * (0.072 - hueCos * 0.072 + hueSin * 0.928),
+    red * (0.213 - hueCos * 0.213 + hueSin * 0.143)
+      + green * (0.715 + hueCos * 0.285 + hueSin * 0.14)
+      + blue * (0.072 - hueCos * 0.072 - hueSin * 0.283),
+    red * (0.213 - hueCos * 0.213 - hueSin * 0.787)
+      + green * (0.715 - hueCos * 0.715 + hueSin * 0.715)
+      + blue * (0.072 + hueCos * 0.928 + hueSin * 0.072),
+  ] as const;
+}
+
+function applyClarity(data: Uint8ClampedArray, width: number, height: number, clarity: number) {
+  const original = new Uint8ClampedArray(data);
+  const amount = clarity * 1.85;
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4;
+      for (let channel = 0; channel < 3; channel += 1) {
+        const center = original[index + channel];
+        const blur = (
+          center * 4
+          + colorAt(original, width, height, x - 1, y, channel)
+          + colorAt(original, width, height, x + 1, y, channel)
+          + colorAt(original, width, height, x, y - 1, channel)
+          + colorAt(original, width, height, x, y + 1, channel)
+        ) / 8;
+        data[index + channel] = clampByte(center + (center - blur) * amount);
+      }
+    }
+  }
+}
+
+function colorAt(data: Uint8ClampedArray, width: number, height: number, x: number, y: number, channel: number) {
+  const cx = clamp(Math.floor(x), 0, width - 1);
+  const cy = clamp(Math.floor(y), 0, height - 1);
+  return data[(cy * width + cx) * 4 + channel];
 }
 
 function drawWarped(
@@ -752,6 +839,14 @@ function clamp(value: number, min: number, max: number) {
 function finiteNumber(value: unknown, fallback: number) {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : fallback;
+}
+
+function byteFromUnit(value: number) {
+  return clampByte(clamp(value, 0, 1) * 255);
+}
+
+function clampByte(value: number) {
+  return Math.round(clamp(value, 0, 255));
 }
 
 function hash2(x: number, y: number, t: number) {
