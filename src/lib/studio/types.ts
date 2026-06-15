@@ -1,5 +1,6 @@
 export type TransformInputMode = "none" | "texture" | "snapshot";
 export type ParamKind = "number" | "boolean" | "color" | "select" | "text";
+export type ParamGroup = "motion" | "shape" | "color" | "composite" | "advanced";
 export type SourceRepo =
   | "lumenshaders"
   | "liquid-shape-distortions"
@@ -18,6 +19,7 @@ export interface ParamDefinition {
   key: string;
   label: string;
   kind: ParamKind;
+  group: ParamGroup;
   tooltip: string;
   appliesTo: string[];
   defaultValue: unknown;

@@ -38,6 +38,38 @@ describe("module registry", () => {
       }
     }
   });
+
+  it("groups every documented parameter for inspector rendering", () => {
+    for (const transform of modules) {
+      for (const param of transform.params) {
+        expect(param.group, `${transform.id}.${param.key} group`).toMatch(/^(motion|shape|color|composite|advanced)$/);
+      }
+    }
+  });
+
+  it("ships v1.1 Liquid controls with honest defaults", () => {
+    const liquid = modules.find((transform) => transform.id === "liquid-shape");
+    expect(liquid?.params.map((param) => param.key)).toEqual([
+      "mode",
+      "speed",
+      "distortion",
+      "motion",
+      "mix",
+      "edgePull",
+      "patternAmp",
+      "patternFreq",
+      "bloom",
+      "grain",
+      "chromaticAberration",
+      "tint",
+    ]);
+
+    for (const key of ["bloom", "grain", "distortion", "motion", "mix", "edgePull", "chromaticAberration"]) {
+      const param = liquid?.params.find((candidate) => candidate.key === key);
+      expect(param?.tooltip).toMatch(/Liquid Shape:/);
+      expect(param?.defaultValue).not.toBeUndefined();
+    }
+  });
 });
 
 describe("project document", () => {
