@@ -14,9 +14,9 @@ export interface ShaderUniformValues {
   h: number;
   i: number;
   j: number;
-  colorA: readonly [number, number, number];
-  colorB: readonly [number, number, number];
-  background: readonly [number, number, number];
+  colorA: readonly [number, number, number, number];
+  colorB: readonly [number, number, number, number];
+  background: readonly [number, number, number, number];
 }
 
 export function shaderUniformsForLayer(layer: LayerConfig): ShaderUniformValues {
@@ -37,9 +37,9 @@ export function shaderUniformsForLayer(layer: LayerConfig): ShaderUniformValues 
       h: 0,
       i: 0,
       j: 0,
-      colorA: hexToRgb(String(params.colorA ?? "#74f7ff")),
-      colorB: hexToRgb(String(params.colorB ?? "#ff4fd8")),
-      background: hexToRgb(String(params.background ?? "#070816")),
+      colorA: colorToRgba(String(params.colorA ?? "#74f7ff")),
+      colorB: colorToRgba(String(params.colorB ?? "#ff4fd8")),
+      background: colorToRgba(String(params.background ?? "#070816")),
     };
   }
 
@@ -58,9 +58,9 @@ export function shaderUniformsForLayer(layer: LayerConfig): ShaderUniformValues 
     h: numberParam(params.bloom, 1.1),
     i: numberParam(params.grain, 0.18),
     j: numberParam(params.chromaticAberration, 0.012),
-    colorA: hexToRgb(String(params.tint ?? "#f7fbff")),
-    colorB: hexToRgb(String(params.accent ?? "#7afcff")),
-    background: hexToRgb("#05060f"),
+    colorA: colorToRgba(String(params.tint ?? "#f7fbff")),
+    colorB: colorToRgba(String(params.accent ?? "#7afcff")),
+    background: colorToRgba("#05060f"),
   };
 }
 
@@ -69,11 +69,14 @@ function numberParam(value: unknown, fallback: number) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-export function hexToRgb(hex: string) {
-  const normalized = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#ffffff";
+export function colorToRgba(color: string) {
+  if (color.trim().toLowerCase() === "transparent") return [0, 0, 0, 0] as const;
+  const normalized = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color) ? color : "#ffffff";
+  const alpha = normalized.length === 9 ? Number.parseInt(normalized.slice(7, 9), 16) / 255 : 1;
   return [
     Number.parseInt(normalized.slice(1, 3), 16) / 255,
     Number.parseInt(normalized.slice(3, 5), 16) / 255,
     Number.parseInt(normalized.slice(5, 7), 16) / 255,
+    alpha,
   ] as const;
 }

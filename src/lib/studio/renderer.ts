@@ -35,9 +35,9 @@ uniform float u_h;
 uniform float u_i;
 uniform float u_j;
 uniform int u_kind;
-uniform vec3 u_colorA;
-uniform vec3 u_colorB;
-uniform vec3 u_background;
+uniform vec4 u_colorA;
+uniform vec4 u_colorB;
+uniform vec4 u_background;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -73,7 +73,7 @@ vec3 grade(vec3 color, float glow) {
   return color;
 }
 
-vec3 lumen(vec2 uv) {
+vec4 lumen(vec2 uv) {
   vec2 p = (uv - 0.5) * vec2(u_resolution.x / max(u_resolution.y, 1.0), 1.0);
   float mode = floor(u_mode + 0.5);
   float t = u_time * 0.08 * max(u_e, 0.0);
@@ -87,9 +87,10 @@ vec3 lumen(vec2 uv) {
   if (mode == 1.0) mask = ribbons;
   if (mode == 2.0) mask = smoothstep(0.25, 0.9, 1.0 - length(p) + field * 0.4);
   if (mode == 3.0) mask = max(dots, smoothstep(0.72, 0.88, rings));
-  vec3 col = mix(u_background, u_colorA, smoothstep(0.18, 0.86, mask));
+  vec4 col = mix(u_background, u_colorA, smoothstep(0.18, 0.86, mask));
   col = mix(col, u_colorB, smoothstep(0.55, 1.0, rings + field * 0.3));
-  return grade(col, u_c);
+  col.rgb = grade(col.rgb, u_c);
+  return col;
 }
 
 float liquidEdge(vec2 uv) {
@@ -108,7 +109,7 @@ vec3 chromatic(vec2 uv, vec2 warp, float amount) {
   return vec3(r, g, b);
 }
 
-vec3 liquid(vec2 uv) {
+vec4 liquid(vec2 uv) {
   vec2 aspect = vec2(u_resolution.x / max(u_resolution.y, 1.0), 1.0);
   vec2 p = (uv - 0.5) * aspect;
   float mode = floor(u_mode + 0.5);
@@ -134,23 +135,29 @@ vec3 liquid(vec2 uv) {
   vec2 warp = flow * (0.012 + u_d * 0.075) + edge * 0.018;
 
   vec3 inputColor = chromatic(uv, warp, u_j);
-  vec3 generated = mix(u_colorA, u_colorB, smoothstep(0.12, 0.94, field));
-  generated *= 0.75 + field * 0.65;
+  vec4 generated = mix(u_colorA, u_colorB, smoothstep(0.12, 0.94, field));
+  generated.rgb *= 0.75 + field * 0.65;
   float sourceMix = clamp(u_f, 0.0, 1.0);
-  vec3 col = mix(generated, inputColor, sourceMix);
-  col = mix(col, col + generated * field, 0.28);
+  vec3 col = mix(generated.rgb, inputColor, sourceMix);
+  col = mix(col, col + generated.rgb * field, 0.28);
   col = grade(col, u_h * 0.16);
+  float alpha = mix(generated.a, 1.0, sourceMix);
   float grainAmount = u_i;
   float grain = hash(floor(uv * u_resolution.xy) + vec2(u_frame, u_seed)) - 0.5;
   col += grain * grainAmount;
-  return max(col, 0.0);
+  return vec4(max(col, 0.0), clamp(alpha, 0.0, 1.0));
 }
 
 void main() {
   vec2 uv = v_uv;
-  vec3 inputColor = texture(u_input, uv).rgb;
-  vec3 col = u_kind == 0 ? mix(lumen(uv), inputColor, clamp(u_d, 0.0, 1.0)) : liquid(uv);
-  outColor = vec4(col, 1.0);
+  vec4 inputColor = texture(u_input, uv);
+  if (u_kind == 0) {
+    vec4 generated = lumen(uv);
+    float sourceMix = clamp(u_d, 0.0, 1.0);
+    outColor = vec4(mix(generated.rgb, inputColor.rgb, sourceMix), mix(generated.a, inputColor.a, sourceMix));
+  } else {
+    outColor = liquid(uv);
+  }
 }`;
 
 type Uniforms = Record<string, WebGLUniformLocation | null>;
@@ -271,9 +278,9 @@ export class ShaderPass {
     gl.uniform1f(this.uniforms.u_h, uniforms.h);
     gl.uniform1f(this.uniforms.u_i, uniforms.i);
     gl.uniform1f(this.uniforms.u_j, uniforms.j);
-    this.uniformRgb("u_colorA", uniforms.colorA);
-    this.uniformRgb("u_colorB", uniforms.colorB);
-    this.uniformRgb("u_background", uniforms.background);
+    this.uniformRgba("u_colorA", uniforms.colorA);
+    this.uniformRgba("u_colorB", uniforms.colorB);
+    this.uniformRgba("u_background", uniforms.background);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return this.canvas;
@@ -289,9 +296,9 @@ export class ShaderPass {
     return shader;
   }
 
-  private uniformRgb(name: string, value: readonly [number, number, number]) {
+  private uniformRgba(name: string, value: readonly [number, number, number, number]) {
     if (!this.gl) return;
-    this.gl.uniform3f(this.uniforms[name], value[0], value[1], value[2]);
+    this.gl.uniform4f(this.uniforms[name], value[0], value[1], value[2], value[3]);
   }
 }
 

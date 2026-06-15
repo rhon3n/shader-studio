@@ -984,11 +984,27 @@ function ParamControl({
   }
 
   if (param.kind === "color") {
+    const isTransparent = String(value).toLowerCase() === "transparent";
     return (
-      <label className="control-row" htmlFor={id} title={param.tooltip}>
-        <span>{param.label}</span>
-        <input id={id} type="color" value={String(value)} onChange={(event) => onChange(event.target.value)} />
-      </label>
+      <>
+        <label className="control-row" htmlFor={id} title={param.tooltip}>
+          <span>{param.label}</span>
+          <input
+            id={id}
+            type="color"
+            value={colorInputValue(value, param.defaultValue)}
+            disabled={isTransparent}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </label>
+        <ToggleRow
+          id={`${id}-transparent`}
+          label={`${param.label} transparent`}
+          checked={isTransparent}
+          title={`${param.tooltip} Select transparent to make this shader color contribute zero alpha.`}
+          onChange={(checked) => onChange(checked ? "transparent" : String(param.defaultValue))}
+        />
+      </>
     );
   }
 
@@ -1137,6 +1153,14 @@ function safeExportDimension(value: number) {
 function safeMediaPlaybackRate(value: unknown) {
   const rate = Number(value);
   return Number.isFinite(rate) ? Math.max(0, Math.min(2, rate)) : 1;
+}
+
+function colorInputValue(value: unknown, fallback: unknown) {
+  const candidate = String(value);
+  if (/^#[0-9a-f]{6}$/i.test(candidate)) return candidate;
+  const fallbackCandidate = String(fallback);
+  if (/^#[0-9a-f]{6}$/i.test(fallbackCandidate)) return fallbackCandidate;
+  return "#000000";
 }
 
 function layerFlowLabel(index: number, layerCount: number) {

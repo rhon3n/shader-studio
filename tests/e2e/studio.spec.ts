@@ -187,13 +187,24 @@ test("motion speed and liquid accent controls are exposed by modules", async ({ 
 
   await page.getByRole("button", { name: /02 Liquid Shape normal/i }).click();
   await expect(inspector.getByLabel("Speed")).toBeVisible();
-  await expect(inspector.getByLabel("Accent")).toHaveValue("#7afcff");
+  await expect(inspector.getByLabel("Accent", { exact: true })).toHaveValue("#7afcff");
 
   await page.getByRole("button", { name: /Add ASCII/i }).click();
   await expect(inspector.getByLabel("Char Rate")).toBeVisible();
 
   await page.getByRole("button", { name: /Add Particular Drift/i }).click();
   await expect(inspector.getByLabel("Motion Speed")).toBeVisible();
+});
+
+test("shader color controls can select transparent", async ({ page }) => {
+  await page.goto("/");
+  const inspector = page.getByRole("region", { name: "Parameters and export" });
+  await page.getByRole("button", { name: /02 Liquid Shape normal/i }).click();
+  await expect(inspector.getByLabel("Accent", { exact: true })).toHaveValue("#7afcff");
+  await inspector.getByLabel("Accent transparent").check();
+  await expect(inspector.getByLabel("Accent", { exact: true })).toBeDisabled();
+  await inspector.getByLabel("Accent transparent").uncheck();
+  await expect(inspector.getByLabel("Accent", { exact: true })).toBeEnabled();
 });
 
 test("ascii transparent overlay keeps prior layers visible", async ({ page }) => {

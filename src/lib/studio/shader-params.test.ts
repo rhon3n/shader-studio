@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LayerConfig } from "./types";
 import { fragmentSourceForTests } from "./renderer";
-import { shaderUniformsForLayer } from "./shader-params";
+import { colorToRgba, shaderUniformsForLayer } from "./shader-params";
 
 function layer(moduleId: string, params: Record<string, unknown>): LayerConfig {
   return {
@@ -45,8 +45,19 @@ describe("shader uniform mapping", () => {
     expect(uniforms.h).toBeCloseTo(2.2);
     expect(uniforms.i).toBeCloseTo(0.12);
     expect(uniforms.j).toBeCloseTo(0.02);
-    expect(uniforms.colorA).toEqual([0.6705882352941176, 0.803921568627451, 0.9372549019607843]);
-    expect(uniforms.colorB).toEqual([0.07058823529411765, 0.20392156862745098, 0.33725490196078434]);
+    expect(uniforms.colorA).toEqual([0.6705882352941176, 0.803921568627451, 0.9372549019607843, 1]);
+    expect(uniforms.colorB).toEqual([0.07058823529411765, 0.20392156862745098, 0.33725490196078434, 1]);
+  });
+
+  it("maps transparent shader colors with zero alpha", () => {
+    const uniforms = shaderUniformsForLayer(layer("liquid-shape", {
+      tint: "#abcdef",
+      accent: "transparent",
+    }));
+
+    expect(uniforms.colorA).toEqual([0.6705882352941176, 0.803921568627451, 0.9372549019607843, 1]);
+    expect(uniforms.colorB).toEqual([0, 0, 0, 0]);
+    expect(colorToRgba("transparent")).toEqual([0, 0, 0, 0]);
   });
 
   it("maps Lumen speed and input mix without breaking existing modes", () => {
@@ -85,9 +96,9 @@ describe("shader uniform mapping", () => {
     expect(uniforms.c).toBeCloseTo(0.36);
     expect(uniforms.d).toBeCloseTo(0.25);
     expect(uniforms.e).toBeCloseTo(1);
-    expect(uniforms.colorA).toEqual([1, 1, 1]);
-    expect(uniforms.colorB).toEqual([1, 0.30980392156862746, 0.8470588235294118]);
-    expect(uniforms.background).toEqual([0.027450980392156862, 0.03137254901960784, 0.08627450980392157]);
+    expect(uniforms.colorA).toEqual([1, 1, 1, 1]);
+    expect(uniforms.colorB).toEqual([1, 0.30980392156862746, 0.8470588235294118, 1]);
+    expect(uniforms.background).toEqual([0.027450980392156862, 0.03137254901960784, 0.08627450980392157, 1]);
   });
 
   it("uses current Liquid Shape v1.1 defaults for sparse layers", () => {
@@ -108,9 +119,9 @@ describe("shader uniform mapping", () => {
     expect(uniforms.h).toBeCloseTo(1.1);
     expect(uniforms.i).toBeCloseTo(0.18);
     expect(uniforms.j).toBeCloseTo(0.012);
-    expect(uniforms.colorA).toEqual([1, 1, 1]);
-    expect(uniforms.colorB).toEqual([0.47843137254901963, 0.9882352941176471, 1]);
-    expect(uniforms.background).toEqual([0.0196078431372549, 0.023529411764705882, 0.058823529411764705]);
+    expect(uniforms.colorA).toEqual([1, 1, 1, 1]);
+    expect(uniforms.colorB).toEqual([0.47843137254901963, 0.9882352941176471, 1, 1]);
+    expect(uniforms.background).toEqual([0.0196078431372549, 0.023529411764705882, 0.058823529411764705, 1]);
   });
 });
 
@@ -122,5 +133,6 @@ describe("renderer shader source", () => {
     expect(fragmentSourceForTests).toContain("u_loop");
     expect(fragmentSourceForTests).toContain("u_mediaTime");
     expect(fragmentSourceForTests).toContain("u_frame");
+    expect(fragmentSourceForTests).toContain("vec4 u_colorB");
   });
 });
