@@ -146,7 +146,8 @@ vec3 liquid(vec2 uv) {
 
 void main() {
   vec2 uv = v_uv;
-  vec3 col = u_kind == 0 ? lumen(uv) : liquid(uv);
+  vec3 inputColor = texture(u_input, uv).rgb;
+  vec3 col = u_kind == 0 ? mix(lumen(uv), inputColor, clamp(u_d, 0.0, 1.0)) : liquid(uv);
   outColor = vec4(col, 1.0);
 }`;
 
@@ -400,9 +401,17 @@ function renderAscii(
   const useText = params.textMode === "text";
   const threshold = Number(params.threshold ?? 0.28);
   const randomness = Number(params.randomness ?? 0.18);
+  const sampleMode = String(params.sampleMode ?? "brightness");
+  const transparentBackground = params.transparentBackground !== false;
+  const invert = params.invert === true;
+  const contrast = Math.max(0.2, Number(params.contrast ?? 1));
 
-  ctx.fillStyle = String(params.paper ?? "#080c37");
-  ctx.fillRect(0, 0, width, height);
+  if (!transparentBackground) {
+    ctx.fillStyle = String(params.paper ?? "#080c37");
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    ctx.clearRect(0, 0, width, height);
+  }
   ctx.fillStyle = String(params.ink ?? "#f95ea8");
   ctx.textBaseline = "top";
   ctx.font = `${Math.max(8, Math.round(cell * 1.25))}px "Geist Mono", "SFMono-Regular", monospace`;
@@ -412,7 +421,16 @@ function renderAscii(
       const x = Math.min(width - 1, col * cell + Math.floor(cell / 2));
       const y = Math.min(height - 1, row * cell + Math.floor(cell / 2));
       const index = (y * width + x) * 4;
-      const luminance = (data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114) / 255;
+      const red = data[index];
+      const green = data[index + 1];
+      const blue = data[index + 2];
+      let luminance = (red * 0.299 + green * 0.587 + blue * 0.114) / 255;
+      if (sampleMode === "hue") luminance = Math.max(red, green, blue) / 255;
+      if (sampleMode === "edge") {
+        luminance = edgeMagnitude(data, width, height, x, y) / 255;
+      }
+      luminance = (luminance - 0.5) * contrast + 0.5;
+      if (invert) luminance = 1 - luminance;
       const jitter = (hash2(col, row, time.elapsedSec) - 0.5) * randomness;
       const level = clamp(luminance + jitter, 0, 1);
       if (level < threshold) continue;
