@@ -60,6 +60,8 @@ const fallbackGpu: GpuCapabilities = {
   maxTextureUnits: 0,
 };
 
+const videoSeekTimeoutMs = 1200;
+
 function seededProject() {
   return addLayer(addLayer(createDefaultProject(), "lumen"), "liquid-shape");
 }
@@ -77,10 +79,19 @@ export function StudioShell() {
   const mediaRef = useRef<MediaSourceState>({ kind: "none" });
   const rafRef = useRef<number | null>(null);
   const timeRef = useRef(0);
+  const isPlayingRef = useRef(isPlaying);
 
   useEffect(() => {
     projectRef.current = project;
   }, [project]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    syncVideoPlayback(mediaRef.current, isPlaying);
+  }, [isPlaying, project.media.kind, project.media.name, project.media.objectUrl]);
 
   useEffect(() => {
     const capabilityFrame = requestAnimationFrame(() => setGpu(probeGpuCapabilities()));
@@ -201,7 +212,11 @@ export function StudioShell() {
             duration: video.duration,
           },
         }));
-        void video.play();
+        if (isPlayingRef.current) {
+          void video.play().catch(() => undefined);
+        } else {
+          video.pause();
+        }
       };
     }
   }
@@ -314,29 +329,35 @@ export function StudioShell() {
 
     encoder.configure(picked.config);
     const usPerFrame = 1_000_000 / fps;
+    const exportVideo = videoElementFromMedia(mediaRef.current);
+    exportVideo?.pause();
 
-    for (let frame = 0; frame < frameCount; frame += 1) {
-      if (encodeError) break;
-      const renderTime = createExportRenderTime({
-        frame,
-        fps,
-        durationSec: totalSec,
-        mediaDurationSec: project.media.duration,
-      });
-      await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
-      renderOnce(renderTime);
-      const videoFrame = new codecs.VideoFrame(canvas, {
-        timestamp: Math.round(frame * usPerFrame),
-        duration: Math.round(usPerFrame),
-      });
-      encoder.encode(videoFrame, { keyFrame: frame % (fps * 2) === 0 });
-      videoFrame.close();
-      while (encoder.encodeQueueSize > 2) await wait(2);
-      if (frame % 8 === 7) await wait(0);
+    try {
+      for (let frame = 0; frame < frameCount; frame += 1) {
+        if (encodeError) break;
+        const renderTime = createExportRenderTime({
+          frame,
+          fps,
+          durationSec: totalSec,
+          mediaDurationSec: project.media.duration,
+        });
+        await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
+        renderOnce(renderTime);
+        const videoFrame = new codecs.VideoFrame(canvas, {
+          timestamp: Math.round(frame * usPerFrame),
+          duration: Math.round(usPerFrame),
+        });
+        encoder.encode(videoFrame, { keyFrame: frame % (fps * 2) === 0 });
+        videoFrame.close();
+        while (encoder.encodeQueueSize > 2) await wait(2);
+        if (frame % 8 === 7) await wait(0);
+      }
+
+      if (!encodeError) await encoder.flush();
+    } finally {
+      encoder.close();
+      restoreVideoAfterDeterministicRender(mediaRef.current, exportVideo, isPlayingRef.current);
     }
-
-    if (!encodeError) await encoder.flush();
-    encoder.close();
 
     if (encodeError || !encodedFrames.length) {
       setExportStatus("webm failed");
@@ -363,18 +384,26 @@ export function StudioShell() {
     const fps = Math.min(12, project.exportSettings.fps);
     const frames = Math.min(72, Math.max(2, Math.round(project.exportSettings.duration * fps)));
     const captured: Uint8ClampedArray[] = [];
-    for (let frame = 0; frame < frames; frame += 1) {
-      const renderTime = createExportRenderTime({
-        frame,
-        fps,
-        durationSec: project.exportSettings.duration,
-        mediaDurationSec: project.media.duration,
-      });
-      await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
-      renderOnce(renderTime);
-      captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, canvas.width, canvas.height).data));
-      await wait(0);
+    const exportVideo = videoElementFromMedia(mediaRef.current);
+    exportVideo?.pause();
+
+    try {
+      for (let frame = 0; frame < frames; frame += 1) {
+        const renderTime = createExportRenderTime({
+          frame,
+          fps,
+          durationSec: project.exportSettings.duration,
+          mediaDurationSec: project.media.duration,
+        });
+        await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
+        renderOnce(renderTime);
+        captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, canvas.width, canvas.height).data));
+        await wait(0);
+      }
+    } finally {
+      restoreVideoAfterDeterministicRender(mediaRef.current, exportVideo, isPlayingRef.current);
     }
+
     const gif = encodeGif(captured, canvas.width, canvas.height, fps);
     download(new Blob([gif], { type: "image/gif" }), "shader-studio.gif");
     setExportStatus("idle");
@@ -800,19 +829,59 @@ function wait(ms: number) {
   });
 }
 
-async function seekVideoForRender(media: MediaSourceState, mediaTimeSec: number) {
-  if (media.kind !== "video" || !(media.element instanceof HTMLVideoElement)) return;
-  const video = media.element;
-  if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+function videoElementFromMedia(media: MediaSourceState) {
+  return media.kind === "video" && media.element instanceof HTMLVideoElement ? media.element : null;
+}
+
+function syncVideoPlayback(media: MediaSourceState, isPlaying: boolean) {
+  const video = videoElementFromMedia(media);
+  if (!video) return;
+  if (isPlaying) {
+    void video.play().catch(() => undefined);
+  } else {
+    video.pause();
+  }
+}
+
+function restoreVideoAfterDeterministicRender(
+  currentMedia: MediaSourceState,
+  exportVideo: HTMLVideoElement | null,
+  shouldResume: boolean,
+) {
+  if (!shouldResume || !exportVideo || videoElementFromMedia(currentMedia) !== exportVideo) return;
+  void exportVideo.play().catch(() => undefined);
+}
+
+async function seekVideoForRender(media: MediaSourceState, mediaTimeSec: number): Promise<boolean> {
+  const video = videoElementFromMedia(media);
+  if (!video) return false;
+  if (!Number.isFinite(video.duration) || video.duration <= 0) return false;
   const target = Math.min(video.duration - 0.001, Math.max(0, mediaTimeSec % video.duration));
-  if (Math.abs(video.currentTime - target) < 0.025) return;
-  await new Promise<void>((resolve) => {
-    const cleanup = () => {
-      video.removeEventListener("seeked", cleanup);
-      resolve();
+  if (Math.abs(video.currentTime - target) < 0.025) return true;
+
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    let timeout: number | undefined;
+    const controller = new AbortController();
+    const finish = (didSeek: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      controller.abort();
+      resolve(didSeek);
     };
-    video.addEventListener("seeked", cleanup, { once: true });
-    video.currentTime = target;
+    const onSeeked = () => finish(true);
+    const onError = () => finish(false);
+
+    try {
+      timeout = window.setTimeout(() => finish(false), videoSeekTimeoutMs);
+      video.addEventListener("seeked", onSeeked, { once: true, signal: controller.signal });
+      video.addEventListener("error", onError, { once: true, signal: controller.signal });
+      video.addEventListener("abort", onError, { once: true, signal: controller.signal });
+      video.currentTime = target;
+    } catch {
+      finish(false);
+    }
   });
 }
 
