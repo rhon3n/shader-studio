@@ -15,15 +15,17 @@ async function canvasChecksum(page: import("@playwright/test").Page) {
 
 async function expectCanvasChanges(page: import("@playwright/test").Page) {
   const first = await canvasChecksum(page);
-  await page.waitForTimeout(450);
-  const second = await canvasChecksum(page);
-  expect(second).not.toBe(first);
+  await expect.poll(async () => canvasChecksum(page), {
+    intervals: [50, 100, 250],
+    timeout: 2_000,
+  }).not.toBe(first);
 }
 
 async function setRange(page: import("@playwright/test").Page, label: string, value: string) {
   await page.getByLabel(label).evaluate((input, nextValue) => {
     const range = input as HTMLInputElement;
-    range.value = String(nextValue);
+    const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    valueSetter?.call(range, String(nextValue));
     range.dispatchEvent(new Event("input", { bubbles: true }));
     range.dispatchEvent(new Event("change", { bubbles: true }));
   }, value);
@@ -100,13 +102,25 @@ test("liquid shape visibly animates with default settings", async ({ page }) => 
   await expectCanvasChanges(page);
 });
 
-test("liquid shape samples an uploaded short video while animating", async ({ page }) => {
+test("liquid shape samples an uploaded short video", async ({ page }) => {
   await page.goto("/");
   await uploadGeneratedVideo(page);
-  await page.getByRole("button", { name: /Add Liquid Shape/i }).click();
-  await setRange(page, "Media Mix", "0.72");
-  await setRange(page, "Edge Pull", "0.45");
-  await expectCanvasChanges(page);
+  await expect(page.getByText("shader-studio-test.webm")).toBeVisible();
+  await page.waitForTimeout(250);
+  await page.getByRole("button", { name: /Pause preview/i }).click();
+  await expect(page.getByRole("button", { name: /Play preview/i })).toBeVisible();
+  await page.getByRole("button", { name: /02 Liquid Shape normal/i }).click();
+  await setRange(page, "Motion", "0");
+  await setRange(page, "Grain", "0");
+  await setRange(page, "Edge Pull", "0");
+  await setRange(page, "Media Mix", "0");
+  await page.waitForTimeout(100);
+  const generatedChecksum = await canvasChecksum(page);
+  await setRange(page, "Media Mix", "1");
+  await expect.poll(async () => canvasChecksum(page), {
+    intervals: [50, 100, 250],
+    timeout: 2_000,
+  }).not.toBe(generatedChecksum);
 });
 
 test("ascii transparent overlay keeps prior layers visible", async ({ page }) => {
@@ -127,14 +141,18 @@ test("ascii transparent overlay keeps prior layers visible", async ({ page }) =>
 test("particular drift can capture a deterministic snapshot", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Add Particular Drift/i }).click();
+  await setRange(page, "Trail", "0");
   await page.getByRole("button", { name: /Capture Snapshot/i }).click();
-  await page.waitForTimeout(250);
-  const first = await canvasChecksum(page);
+  await expect(page.getByLabel("Snapshot")).toHaveValue("captured");
   await page.getByRole("button", { name: /Pause preview/i }).click();
-  await page.waitForTimeout(250);
-  const second = await canvasChecksum(page);
+  await expect(page.getByRole("button", { name: /Play preview/i })).toBeVisible();
+  await page.waitForTimeout(100);
+  const first = await canvasChecksum(page);
   expect(first).toBeGreaterThan(0);
-  expect(second).toBeGreaterThan(0);
+  await expect.poll(async () => canvasChecksum(page), {
+    intervals: [100, 150, 250],
+    timeout: 1_500,
+  }).toBe(first);
 });
 
 test("png export downloads a nonempty file", async ({ page }) => {
