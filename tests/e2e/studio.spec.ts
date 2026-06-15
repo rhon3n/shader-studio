@@ -148,11 +148,10 @@ test("particular drift can capture a deterministic snapshot", async ({ page }) =
   await expect(page.getByRole("button", { name: /Play preview/i })).toBeVisible();
   await page.waitForTimeout(100);
   const first = await canvasChecksum(page);
+  await page.waitForTimeout(350);
+  const second = await canvasChecksum(page);
   expect(first).toBeGreaterThan(0);
-  await expect.poll(async () => canvasChecksum(page), {
-    intervals: [100, 150, 250],
-    timeout: 1_500,
-  }).toBe(first);
+  expect(second).toBe(first);
 });
 
 test("png export downloads a nonempty file", async ({ page }) => {
