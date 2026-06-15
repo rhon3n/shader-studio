@@ -137,8 +137,8 @@ export function StudioShell() {
   }, [project.layers]);
 
   useEffect(() => {
-    syncVideoPlayback(mediaRef.current, isPlaying);
-  }, [isPlaying, project.media.kind, project.media.name, project.media.objectUrl]);
+    syncVideoPlayback(mediaRef.current, isPlaying, project.media.playbackRate);
+  }, [isPlaying, project.media.kind, project.media.name, project.media.objectUrl, project.media.playbackRate]);
 
   useEffect(() => {
     const capabilityFrame = requestAnimationFrame(() => setGpu(probeGpuCapabilities()));
@@ -287,6 +287,7 @@ export function StudioShell() {
       video.onloadedmetadata = () => {
         const canvasDimensions = canvasFromMediaAspect(video.videoWidth, video.videoHeight, projectRef.current.canvas.height);
         mediaRef.current = { kind: "video", element: video };
+        video.playbackRate = safeMediaPlaybackRate(projectRef.current.media.playbackRate);
         setCanvasScale("1");
         setCanvasScaleBase({ width: canvasDimensions.width, height: canvasDimensions.height });
         setProject((current) => ({
@@ -365,6 +366,16 @@ export function StudioShell() {
     }));
   }
 
+  function handleMediaPlaybackRate(playbackRate: number) {
+    const safeRate = safeMediaPlaybackRate(playbackRate);
+    const video = videoElementFromMedia(mediaRef.current);
+    if (video) {
+      video.playbackRate = safeRate > 0 ? safeRate : 1;
+      if (safeRate === 0) video.pause();
+    }
+    patchMedia({ playbackRate: safeRate });
+  }
+
   function createExportTarget(exportProject: StudioProject): ExportRenderTarget {
     const width = safeExportDimension(exportProject.exportSettings.width);
     const height = safeExportDimension(exportProject.exportSettings.height);
@@ -391,6 +402,7 @@ export function StudioShell() {
       fps,
       durationSec,
       mediaDurationSec: exportProject.media.duration,
+      mediaPlaybackRate: exportProject.media.playbackRate,
     });
     await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
     renderStudioFrame(exportProject, target.canvas, target.shaderPass, mediaRef.current, renderTime, {
@@ -698,6 +710,16 @@ export function StudioShell() {
             step={0.01}
             title="Media: scales uploaded media before it enters the layer stack."
             onChange={(zoom) => patchMedia({ zoom })}
+          />
+          <RangeRow
+            id="media-playback-rate"
+            label="Video speed"
+            value={Number(project.media.playbackRate ?? 1)}
+            min={0}
+            max={2}
+            step={0.01}
+            title="Media: scales uploaded video playback and deterministic export sampling; set to 0 to hold the current video frame."
+            onChange={handleMediaPlaybackRate}
           />
         </div>
 
@@ -1112,6 +1134,11 @@ function safeExportDimension(value: number) {
   return Number.isFinite(value) ? Math.max(2, Math.round(value)) : 2;
 }
 
+function safeMediaPlaybackRate(value: unknown) {
+  const rate = Number(value);
+  return Number.isFinite(rate) ? Math.max(0, Math.min(2, rate)) : 1;
+}
+
 function layerFlowLabel(index: number, layerCount: number) {
   if (index === 0) return "media -> layer";
   if (index === layerCount - 1) return "prev -> output";
@@ -1135,9 +1162,15 @@ function videoElementFromMedia(media: MediaSourceState) {
   return media.kind === "video" && media.element instanceof HTMLVideoElement ? media.element : null;
 }
 
-function syncVideoPlayback(media: MediaSourceState, isPlaying: boolean) {
+function syncVideoPlayback(media: MediaSourceState, isPlaying: boolean, playbackRate?: number) {
   const video = videoElementFromMedia(media);
   if (!video) return;
+  const safeRate = safeMediaPlaybackRate(playbackRate);
+  video.playbackRate = safeRate > 0 ? safeRate : 1;
+  if (safeRate === 0) {
+    video.pause();
+    return;
+  }
   if (isPlaying) {
     void video.play().catch(() => undefined);
   } else {

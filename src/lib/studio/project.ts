@@ -24,6 +24,7 @@ export function createDefaultProject(): StudioProject {
       focusY: 0.5,
       zoom: 1,
       background: "#05070f",
+      playbackRate: 1,
     },
     layers: [],
     exportSettings: {

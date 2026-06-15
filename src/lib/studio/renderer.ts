@@ -76,7 +76,7 @@ vec3 grade(vec3 color, float glow) {
 vec3 lumen(vec2 uv) {
   vec2 p = (uv - 0.5) * vec2(u_resolution.x / max(u_resolution.y, 1.0), 1.0);
   float mode = floor(u_mode + 0.5);
-  float t = u_time * 0.08;
+  float t = u_time * 0.08 * max(u_e, 0.0);
   vec2 q = p * max(u_a, 0.2);
   q += vec2(fbm(q * 2.0 + t), fbm(q * 2.0 - t)) * u_b;
   float field = fbm(q * 3.0 + vec2(sin(t), cos(t)) * 1.7);
@@ -388,6 +388,7 @@ function renderMediaPrep(
   const grain = clamp(finiteNumber(params.grain, 0.08), 0, 0.5);
   const vignette = clamp(finiteNumber(params.vignette, 0.18), 0, 1);
   const warp = clamp(finiteNumber(params.warp, 0), 0, 1);
+  const motionSpeed = clamp(finiteNumber(params.motionSpeed, 1), 0, 2);
   const prepared = document.createElement("canvas");
   prepared.width = width;
   prepared.height = height;
@@ -395,7 +396,7 @@ function renderMediaPrep(
 
   prepCtx.fillStyle = "#05070f";
   prepCtx.fillRect(0, 0, width, height);
-  drawWarped(prepCtx, input, width, height, warp, time);
+  drawWarped(prepCtx, input, width, height, warp, time, motionSpeed);
   applyMediaPrepPixels(prepCtx, width, height, {
     brightness,
     clarity,
@@ -405,7 +406,7 @@ function renderMediaPrep(
   });
 
   if (grain > 0) {
-    drawDeterministicGrain(prepCtx, width, height, grain, time);
+    drawDeterministicGrain(prepCtx, width, height, grain, time, motionSpeed);
   }
 
   if (vignette > 0) {
@@ -524,6 +525,7 @@ function drawWarped(
   height: number,
   warp: number,
   time: RenderTime,
+  motionSpeed = 1,
 ) {
   if (warp <= 0.001) {
     ctx.drawImage(input, 0, 0, width, height);
@@ -532,7 +534,7 @@ function drawWarped(
 
   const sliceHeight = Math.max(2, Math.round(height / 180));
   const amplitude = warp * Math.min(width, height) * 0.035;
-  const phase = time.elapsedSec * 1.2;
+  const phase = time.elapsedSec * 1.2 * motionSpeed;
   for (let y = 0; y < height; y += sliceHeight) {
     const wave = Math.sin(y * 0.018 + phase) + Math.sin(y * 0.041 - phase * 0.7) * 0.45;
     const shift = wave * amplitude;
@@ -548,9 +550,10 @@ function drawDeterministicGrain(
   height: number,
   grain: number,
   time: RenderTime,
+  motionSpeed = 1,
 ) {
   const count = Math.floor(width * height * grain * 0.012);
-  const frame = time.isExport ? time.frame : Math.floor(time.elapsedSec * 24);
+  const frame = time.isExport ? Math.floor(time.frame * motionSpeed) : Math.floor(time.elapsedSec * 24 * motionSpeed);
   ctx.save();
   ctx.globalCompositeOperation = "overlay";
   for (let i = 0; i < count; i += 1) {
@@ -631,6 +634,8 @@ function renderAscii(
   const transparentBackground = params.transparentBackground !== false;
   const invert = params.invert === true;
   const contrast = Math.max(0.2, Number(params.contrast ?? 1));
+  const charRate = clamp(finiteNumber(params.charRate, 1), 0, 2);
+  const charClock = Math.floor(time.elapsedSec * charRate * 8);
 
   if (!transparentBackground) {
     ctx.fillStyle = String(params.paper ?? "#080c37");
@@ -657,7 +662,7 @@ function renderAscii(
       }
       luminance = (luminance - 0.5) * contrast + 0.5;
       if (invert) luminance = 1 - luminance;
-      const jitter = (hash2(col, row, time.elapsedSec) - 0.5) * randomness;
+      const jitter = (hash2(col, row, charClock) - 0.5) * randomness;
       const level = clamp(luminance + jitter, 0, 1);
       if (level < threshold) continue;
       const glyph = useText
@@ -701,6 +706,8 @@ function renderParticularDrift(
   const formStrength = finiteNumber(params.formStrength, 1.35);
   const fieldResolution = finiteNumber(params.fieldResolution, 192);
   const flowMode = driftFlowMode(String(params.flowMode ?? "hybrid"));
+  const motionSpeed = clamp(finiteNumber(params.motionSpeed, 1), 0, 2);
+  const motionTime = scaledRenderTime(time, motionSpeed);
   const featureMap = createDriftFeatureMap(data, width, height, {
     fieldResolution,
     mapMode: String(params.mapMode ?? "hybrid"),
@@ -720,10 +727,10 @@ function renderParticularDrift(
     });
     if (point.score < threshold && hash2(i + seed, 11, 0) > point.score) continue;
 
-    const angle = driftFlowAngle(point.dx, point.dy, flowMode, point.x, point.y, width, height, time, i);
+    const angle = driftFlowAngle(point.dx, point.dy, flowMode, point.x, point.y, width, height, motionTime, i);
     const score = clamp(point.score * formStrength, 0, 1);
     const drift = attraction * (4 + score * 24);
-    const noiseAngle = hash2(i + seed, 17, time.frame) * Math.PI * 2 + time.elapsedSec * 0.35;
+    const noiseAngle = hash2(i + seed, 17, motionTime.frame) * Math.PI * 2 + motionTime.elapsedSec * 0.35;
     const flowDistance = flow * (5 + score * 22);
     const px = point.x + Math.cos(angle) * drift + Math.cos(noiseAngle) * flowDistance * 0.35;
     const py = point.y + Math.sin(angle) * drift + Math.sin(noiseAngle) * flowDistance * 0.35;
@@ -847,6 +854,18 @@ function byteFromUnit(value: number) {
 
 function clampByte(value: number) {
   return Math.round(clamp(value, 0, 255));
+}
+
+function scaledRenderTime(time: RenderTime, speed: number): RenderTime {
+  return {
+    ...time,
+    elapsedSec: time.elapsedSec * speed,
+    exportTimeMs: time.exportTimeMs * speed,
+    frame: Math.floor(time.frame * speed),
+    loopPhase: (time.loopPhase * speed) % 1,
+    mediaTimeSec: time.mediaTimeSec * speed,
+    previewTimeMs: time.previewTimeMs * speed,
+  };
 }
 
 function hash2(x: number, y: number, t: number) {

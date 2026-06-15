@@ -28,12 +28,13 @@ describe("render-time helpers", () => {
       fps: 30,
       durationSec: 4,
       mediaDurationSec: 2,
+      mediaPlaybackRate: 0.5,
     });
 
     expect(time.previewTimeMs).toBe(500);
     expect(time.exportTimeMs).toBe(500);
     expect(time.elapsedSec).toBeCloseTo(0.5);
-    expect(time.mediaTimeSec).toBeCloseTo(0.5);
+    expect(time.mediaTimeSec).toBeCloseTo(0.25);
     expect(time.loopPhase).toBeCloseTo(0.125);
     expect(time.frame).toBe(15);
     expect(time.isExport).toBe(true);

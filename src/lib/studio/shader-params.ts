@@ -31,7 +31,7 @@ export function shaderUniformsForLayer(layer: LayerConfig): ShaderUniformValues 
       b: numberParam(params.warp, 0.86),
       c: numberParam(params.glow, 0.36),
       d: numberParam(params.inputMix, 0.25),
-      e: 0,
+      e: numberParam(params.speed, 1),
       f: 0,
       g: 0,
       h: 0,
@@ -59,7 +59,7 @@ export function shaderUniformsForLayer(layer: LayerConfig): ShaderUniformValues 
     i: numberParam(params.grain, 0.18),
     j: numberParam(params.chromaticAberration, 0.012),
     colorA: hexToRgb(String(params.tint ?? "#f7fbff")),
-    colorB: hexToRgb("#7afcff"),
+    colorB: hexToRgb(String(params.accent ?? "#7afcff")),
     background: hexToRgb("#05060f"),
   };
 }

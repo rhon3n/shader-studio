@@ -54,6 +54,7 @@ describe("module registry", () => {
   it("ships v1.1 Liquid controls with honest defaults", () => {
     const mediaPrep = modules.find((transform) => transform.id === "media-prep");
     expect(mediaPrep?.params.map((param) => param.key)).toEqual([
+      "motionSpeed",
       "contrast",
       "brightness",
       "saturation",
@@ -78,6 +79,7 @@ describe("module registry", () => {
       "grain",
       "chromaticAberration",
       "tint",
+      "accent",
     ]);
 
     for (const key of ["bloom", "grain", "distortion", "motion", "mix", "edgePull", "chromaticAberration"]) {
@@ -88,18 +90,21 @@ describe("module registry", () => {
 
     const lumen = modules.find((transform) => transform.id === "lumen");
     expect(lumen?.params.some((param) => param.key === "inputMix")).toBe(true);
+    expect(lumen?.params.some((param) => param.key === "speed")).toBe(true);
 
     const ascii = modules.find((transform) => transform.id === "ascii");
     expect(ascii?.params.map((param) => param.key)).toContain("sampleMode");
     expect(ascii?.params.map((param) => param.key)).toContain("transparentBackground");
     expect(ascii?.params.map((param) => param.key)).toContain("invert");
     expect(ascii?.params.map((param) => param.key)).toContain("contrast");
+    expect(ascii?.params.map((param) => param.key)).toContain("charRate");
 
     const drift = modules.find((transform) => transform.id === "particular-drift");
     expect(drift?.params.map((param) => param.key)).toEqual([
       "fieldResolution",
       "mapMode",
       "flowMode",
+      "motionSpeed",
       "particleCount",
       "particleSize",
       "formStrength",

@@ -30,6 +30,7 @@ describe("shader uniform mapping", () => {
       grain: 0.12,
       chromaticAberration: 0.02,
       tint: "#abcdef",
+      accent: "#123456",
     }));
 
     expect(uniforms.kind).toBe(1);
@@ -45,12 +46,14 @@ describe("shader uniform mapping", () => {
     expect(uniforms.i).toBeCloseTo(0.12);
     expect(uniforms.j).toBeCloseTo(0.02);
     expect(uniforms.colorA).toEqual([0.6705882352941176, 0.803921568627451, 0.9372549019607843]);
+    expect(uniforms.colorB).toEqual([0.07058823529411765, 0.20392156862745098, 0.33725490196078434]);
   });
 
-  it("maps Lumen input mix without breaking existing modes", () => {
+  it("maps Lumen speed and input mix without breaking existing modes", () => {
     const uniforms = shaderUniformsForLayer(layer("lumen", {
       mode: "glyphs",
       seed: 42,
+      speed: 0.25,
       scale: 1.5,
       warp: 0.9,
       glow: 0.4,
@@ -66,6 +69,7 @@ describe("shader uniform mapping", () => {
     expect(uniforms.b).toBeCloseTo(0.9);
     expect(uniforms.c).toBeCloseTo(0.4);
     expect(uniforms.d).toBeCloseTo(0.7);
+    expect(uniforms.e).toBeCloseTo(0.25);
   });
 
   it("uses current Lumen module defaults for sparse layers", () => {
@@ -80,6 +84,7 @@ describe("shader uniform mapping", () => {
     expect(uniforms.b).toBeCloseTo(0.86);
     expect(uniforms.c).toBeCloseTo(0.36);
     expect(uniforms.d).toBeCloseTo(0.25);
+    expect(uniforms.e).toBeCloseTo(1);
     expect(uniforms.colorA).toEqual([1, 1, 1]);
     expect(uniforms.colorB).toEqual([1, 0.30980392156862746, 0.8470588235294118]);
     expect(uniforms.background).toEqual([0.027450980392156862, 0.03137254901960784, 0.08627450980392157]);

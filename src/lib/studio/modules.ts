@@ -106,6 +106,7 @@ export const modules: TransformModule[] = [
     inputMode: "texture",
     cost: 1,
     params: [
+      numberParam("motionSpeed", "Motion Speed", "motion", mediaPrepLabel, "media-prep", 1, 0, 2, 0.01, "scales animated warp and grain timing; set to 0 to freeze Media Prep motion."),
       numberParam("contrast", "Contrast", "color", mediaPrepLabel, "media-prep", 1.25, 0.2, 3, 0.01, "increases or softens source contrast before later modules sample the media."),
       numberParam("brightness", "Brightness", "color", mediaPrepLabel, "media-prep", 1, 0.2, 2, 0.01, "raises or lowers source brightness before the next layer receives it."),
       numberParam("saturation", "Saturation", "color", mediaPrepLabel, "media-prep", 1.12, 0, 3, 0.01, "changes source color intensity for hue- and tone-driven transforms."),
@@ -133,6 +134,7 @@ export const modules: TransformModule[] = [
         { label: "Data Glyphs", value: "glyphs" },
       ], "selects the source shader family used by this generative layer."),
       numberParam("seed", "Seed", "advanced", lumenLabel, "lumen", 9015, 0, 9999, 1, "changes the deterministic pattern without changing the rest of the look."),
+      numberParam("speed", "Speed", "motion", lumenLabel, "lumen", 1, 0, 2, 0.01, "scales Lumen shader time; set to 0 to freeze the procedural animation."),
       numberParam("scale", "Scale", "shape", lumenLabel, "lumen", 1.12, 0.5, 3, 0.01, "zooms the procedural field in or out."),
       numberParam("warp", "Warp", "shape", lumenLabel, "lumen", 0.86, 0, 2, 0.01, "bends the domain before shading, increasing liquid distortion."),
       numberParam("glow", "Glow", "color", lumenLabel, "lumen", 0.36, 0, 1, 0.01, "adds soft light around bright structures."),
@@ -169,6 +171,7 @@ export const modules: TransformModule[] = [
       numberParam("grain", "Grain", "advanced", liquidLabel, "liquid-shape", 0.18, 0, 0.6, 0.01, "adds deterministic animated film grain after distortion."),
       numberParam("chromaticAberration", "RGB Split", "advanced", liquidLabel, "liquid-shape", 0.012, 0, 0.08, 0.001, "offsets red and blue samples after displacement for glassy color separation."),
       colorParam("tint", "Tint", "color", liquidLabel, "liquid-shape", "#f7fbff", "multiplies the final liquid colors."),
+      colorParam("accent", "Accent", "color", liquidLabel, "liquid-shape", "#7afcff", "sets the generated liquid accent color that previously appeared as fixed cyan."),
     ],
     create() {
       return noopInstance();
@@ -196,6 +199,7 @@ export const modules: TransformModule[] = [
       booleanParam("transparentBackground", "Transparent BG", "composite", asciiLabel, "ascii", true, "lets prior layers show through behind glyphs."),
       booleanParam("invert", "Invert", "color", asciiLabel, "ascii", false, "inverts sampled brightness before glyph selection."),
       numberParam("contrast", "Contrast", "color", asciiLabel, "ascii", 1, 0.2, 3, 0.05, "changes luminance contrast before glyph selection."),
+      numberParam("charRate", "Char Rate", "motion", asciiLabel, "ascii", 1, 0, 2, 0.01, "sets how quickly random glyph variation changes; set to 0 to freeze character jitter."),
       {
         key: "text",
         label: "Text",
@@ -233,6 +237,7 @@ export const modules: TransformModule[] = [
         { label: "Normal", value: "normal" },
         { label: "Swirl", value: "swirl" },
       ], "chooses how particles move around mapped forms from previous layers."),
+      numberParam("motionSpeed", "Motion Speed", "motion", driftLabel, "particular-drift", 1, 0, 2, 0.01, "scales particle drift animation timing; set to 0 to hold the mapped form still."),
       numberParam("particleCount", "Particle Count", "shape", driftLabel, "particular-drift", 12000, 4000, 36000, 250, "sets how many form-seeking particles are drawn from the mapped media."),
       numberParam("particleSize", "Particle Size", "shape", driftLabel, "particular-drift", 1, 0.25, 3, 0.05, "sets point size for each mapped particle."),
       numberParam("formStrength", "Form Strength", "shape", driftLabel, "particular-drift", 1.35, 0.2, 3, 0.01, "increases how strongly particles lock to visible forms instead of random space."),

@@ -86,6 +86,7 @@ export interface MediaRef {
   focusY?: number;
   zoom?: number;
   background?: string;
+  playbackRate?: number;
 }
 
 export interface CanvasSettings {

@@ -11,6 +11,7 @@ interface ExportRenderTimeInput {
   fps: number;
   durationSec: number;
   mediaDurationSec?: number;
+  mediaPlaybackRate?: number;
 }
 
 export function loopPhaseFor(timeMs: number, durationSec: number) {
@@ -40,6 +41,7 @@ export function createExportRenderTime({
   fps,
   durationSec,
   mediaDurationSec,
+  mediaPlaybackRate,
 }: ExportRenderTimeInput): RenderTime {
   const safeFps = Math.max(1, fps);
   const safeFrame = Math.max(0, Math.floor(frame));
@@ -49,8 +51,12 @@ export function createExportRenderTime({
     mediaDurationSec && Number.isFinite(mediaDurationSec)
       ? mediaDurationSec
       : durationSec;
+  const playbackRate =
+    typeof mediaPlaybackRate === "number" && Number.isFinite(mediaPlaybackRate)
+      ? Math.max(0, mediaPlaybackRate)
+      : 1;
   const mediaTimeSec =
-    safeMediaDuration > 0 ? elapsedSec % safeMediaDuration : elapsedSec;
+    safeMediaDuration > 0 ? (elapsedSec * playbackRate) % safeMediaDuration : elapsedSec * playbackRate;
 
   return {
     previewTimeMs: exportTimeMs,

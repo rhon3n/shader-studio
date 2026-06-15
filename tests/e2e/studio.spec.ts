@@ -156,6 +156,8 @@ test("liquid shape samples an uploaded short video", async ({ page }) => {
   await page.goto("/");
   await uploadGeneratedVideo(page);
   await expect(page.getByText("shader-studio-test.webm")).toBeVisible();
+  await expect(page.getByLabel("Video speed")).toBeVisible();
+  await setRange(page, "Video speed", "0.5");
   await page.waitForTimeout(250);
   await page.getByRole("button", { name: /02 Liquid Shape normal/i }).click();
   await setRange(page, "Motion", "1.2");
@@ -176,6 +178,22 @@ test("liquid shape samples an uploaded short video", async ({ page }) => {
     intervals: [50, 100, 250],
     timeout: 2_000,
   }).not.toBe(generatedChecksum);
+});
+
+test("motion speed and liquid accent controls are exposed by modules", async ({ page }) => {
+  await page.goto("/");
+  const inspector = page.getByRole("region", { name: "Parameters and export" });
+  await expect(inspector.getByLabel("Speed")).toBeVisible();
+
+  await page.getByRole("button", { name: /02 Liquid Shape normal/i }).click();
+  await expect(inspector.getByLabel("Speed")).toBeVisible();
+  await expect(inspector.getByLabel("Accent")).toHaveValue("#7afcff");
+
+  await page.getByRole("button", { name: /Add ASCII/i }).click();
+  await expect(inspector.getByLabel("Char Rate")).toBeVisible();
+
+  await page.getByRole("button", { name: /Add Particular Drift/i }).click();
+  await expect(inspector.getByLabel("Motion Speed")).toBeVisible();
 });
 
 test("ascii transparent overlay keeps prior layers visible", async ({ page }) => {
