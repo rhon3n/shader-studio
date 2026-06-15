@@ -10,6 +10,7 @@ export type SourceRepo =
 export type BlendMode = "normal" | "screen" | "multiply" | "overlay" | "add";
 export type AspectPreset = "16:9" | "9:16" | "1:1" | "4:5" | "5:4" | "3:2" | "2:3" | "21:9" | "custom";
 export type ExportFormatId = "png" | "webp" | "webm" | "gif";
+export type MediaFit = "cover" | "contain" | "stretch";
 
 export interface ParamOption {
   label: string;
@@ -80,6 +81,11 @@ export interface MediaRef {
   width?: number;
   height?: number;
   duration?: number;
+  fit?: MediaFit;
+  focusX?: number;
+  focusY?: number;
+  zoom?: number;
+  background?: string;
 }
 
 export interface CanvasSettings {

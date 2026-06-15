@@ -19,6 +19,11 @@ export function createDefaultProject(): StudioProject {
     media: {
       kind: "none",
       name: "No media loaded",
+      fit: "cover",
+      focusX: 0.5,
+      focusY: 0.5,
+      zoom: 1,
+      background: "#05070f",
     },
     layers: [],
     exportSettings: {

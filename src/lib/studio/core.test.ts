@@ -123,7 +123,18 @@ describe("module registry", () => {
 describe("project document", () => {
   it("round-trips canvas, layers, media, and export settings as JSON", () => {
     const project = createDefaultProject();
-    const withLumen = addLayer(project, "lumen");
+    const framedProject = {
+      ...project,
+      media: {
+        ...project.media,
+        fit: "contain" as const,
+        focusX: 0.2,
+        focusY: 0.8,
+        zoom: 1.6,
+        background: "#101820",
+      },
+    };
+    const withLumen = addLayer(framedProject, "lumen");
     const withAscii = addLayer(withLumen, "ascii");
     const updated = updateLayer(withAscii, withAscii.layers[1].id, {
       opacity: 0.42,
@@ -134,6 +145,13 @@ describe("project document", () => {
     const parsed = deserializeProject(serializeProject(updated));
 
     expect(parsed.canvas.aspect).toBe("16:9");
+    expect(parsed.media).toMatchObject({
+      fit: "contain",
+      focusX: 0.2,
+      focusY: 0.8,
+      zoom: 1.6,
+      background: "#101820",
+    });
     expect(parsed.exportSettings.format).toBe("webm");
     expect(parsed.layers).toHaveLength(2);
     expect(parsed.layers[1]).toMatchObject({

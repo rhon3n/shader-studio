@@ -1,5 +1,6 @@
 import type { LayerConfig, RenderSnapshots, RenderTime, StudioProject } from "./types";
 import { createDriftFeatureMap, pickDriftPoint, type DriftFlowMode } from "./drift-map";
+import { mediaDrawRect } from "./media-frame";
 import { shaderUniformsForLayer } from "./shader-params";
 
 const vertexSource = `#version 300 es
@@ -337,7 +338,7 @@ export function renderStudioFrame(
   working.width = width;
   working.height = height;
   const ctx = required2d(working);
-  drawBase(ctx, width, height, media, time);
+  drawBase(ctx, width, height, media, project.media, time);
 
   for (const layer of project.layers.filter((candidate) => candidate.enabled)) {
     const layerCanvas = document.createElement("canvas");
@@ -476,13 +477,30 @@ function drawDeterministicGrain(
   ctx.restore();
 }
 
-function drawBase(ctx: CanvasRenderingContext2D, width: number, height: number, media: MediaSourceState, time: RenderTime) {
+function drawBase(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  media: MediaSourceState,
+  mediaSettings: StudioProject["media"],
+  time: RenderTime,
+) {
   if (media.element) {
-    ctx.fillStyle = "#05070f";
+    ctx.fillStyle = String(mediaSettings.background ?? "#05070f");
     ctx.fillRect(0, 0, width, height);
     const sourceWidth = "videoWidth" in media.element ? media.element.videoWidth : media.element.naturalWidth;
     const sourceHeight = "videoHeight" in media.element ? media.element.videoHeight : media.element.naturalHeight;
-    coverDraw(ctx, media.element, sourceWidth || width, sourceHeight || height, width, height);
+    const rect = mediaDrawRect({
+      fit: mediaSettings.fit,
+      focusX: mediaSettings.focusX,
+      focusY: mediaSettings.focusY,
+      zoom: mediaSettings.zoom,
+      sourceWidth: sourceWidth || width,
+      sourceHeight: sourceHeight || height,
+      targetWidth: width,
+      targetHeight: height,
+    });
+    ctx.drawImage(media.element, rect.x, rect.y, rect.width, rect.height);
     return;
   }
 
@@ -716,20 +734,6 @@ function luminanceAt(data: Uint8ClampedArray, width: number, height: number, x: 
   const cy = clamp(Math.floor(y), 0, height - 1);
   const index = (cy * width + cx) * 4;
   return data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
-}
-
-function coverDraw(
-  ctx: CanvasRenderingContext2D,
-  image: CanvasImageSource,
-  sourceWidth: number,
-  sourceHeight: number,
-  width: number,
-  height: number,
-) {
-  const scale = Math.max(width / sourceWidth, height / sourceHeight);
-  const drawWidth = sourceWidth * scale;
-  const drawHeight = sourceHeight * scale;
-  ctx.drawImage(image, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
 }
 
 function required2d(canvas: HTMLCanvasElement) {

@@ -90,6 +90,30 @@ async function uploadGeneratedVideo(page: import("@playwright/test").Page) {
   });
 }
 
+async function uploadGeneratedImage(page: import("@playwright/test").Page) {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 96;
+    canvas.height = 160;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2D context unavailable");
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(18, 10, 60, 44);
+    ctx.fillStyle = "#f97316";
+    ctx.fillRect(18, 106, 60, 44);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((next) => resolve(next as Blob), "image/png"));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "shader-studio-frame-test.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(bytes),
+  });
+}
+
 test("studio loads, renders a nonblank canvas, and exposes v1 transforms", async ({ page }) => {
   await page.goto("/");
 
@@ -167,6 +191,35 @@ test("ascii transparent overlay keeps prior layers visible", async ({ page }) =>
   const after = await canvasChecksum(page);
   expect(after).not.toBe(0);
   expect(after).not.toBe(before);
+});
+
+test("source media framing controls change uploaded media composition", async ({ page }) => {
+  await page.goto("/");
+  await uploadGeneratedImage(page);
+  await expect(page.getByText("shader-studio-frame-test.png")).toBeVisible();
+  await expect(page.getByLabel("Media fit")).toBeVisible();
+  const before = await canvasChecksum(page);
+  await page.getByLabel("Media fit").selectOption("contain");
+  await setRange(page, "Focus Y", "0");
+  await setRange(page, "Media zoom", "1.6");
+  await expect.poll(async () => canvasChecksum(page), {
+    intervals: [50, 100, 250],
+    timeout: 2_000,
+  }).not.toBe(before);
+});
+
+test("media prep parameters visibly change the current layer output", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Add Media Prep/i }).click();
+  await expect(page.getByRole("heading", { name: "Media Prep" })).toBeVisible();
+  const before = await canvasChecksum(page);
+  await setRange(page, "Hue Shift", "120");
+  await setRange(page, "Contrast", "2.4");
+  await setRange(page, "Vignette", "0.8");
+  await expect.poll(async () => canvasChecksum(page), {
+    intervals: [50, 100, 250],
+    timeout: 2_000,
+  }).not.toBe(before);
 });
 
 test("particular drift can capture a deterministic snapshot", async ({ page }) => {

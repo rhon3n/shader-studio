@@ -38,6 +38,7 @@ import type {
   ExportFormatId,
   GpuCapabilities,
   LayerConfig,
+  MediaFit,
   ParamDefinition,
   ParamGroup,
   RenderTime,
@@ -194,6 +195,13 @@ export function StudioShell() {
     setProject((current) => updateLayer(current, selectedLayer.id, patch));
   }
 
+  function patchMedia(patch: Partial<StudioProject["media"]>) {
+    setProject((current) => ({
+      ...current,
+      media: { ...current.media, ...patch },
+    }));
+  }
+
   function captureSelectedSnapshot() {
     if (!selectedLayer || selectedLayer.moduleId !== "particular-drift") return;
     const canvas = canvasRef.current;
@@ -228,6 +236,7 @@ export function StudioShell() {
         setProject((current) => ({
           ...current,
           media: {
+            ...current.media,
             kind: "image",
             name: file.name,
             objectUrl,
@@ -251,6 +260,7 @@ export function StudioShell() {
         setProject((current) => ({
           ...current,
           media: {
+            ...current.media,
             kind: "video",
             name: file.name,
             objectUrl,
@@ -585,6 +595,52 @@ export function StudioShell() {
             <dd>{gpu.hasWebGL2 ? `${gpu.maxTextureSize}px / ${gpu.maxTextureUnits} tex` : "WebGL2 unavailable"}</dd>
           </div>
         </dl>
+
+        <div className="control-group media-controls">
+          <label className="control-row" htmlFor="media-fit" title="Media: chooses how uploaded media is placed into the canvas before any layer receives it.">
+            <span>Media fit</span>
+            <select
+              id="media-fit"
+              aria-label="Media fit"
+              value={project.media.fit ?? "cover"}
+              onChange={(event) => patchMedia({ fit: event.target.value as MediaFit })}
+            >
+              <option value="cover">Cover</option>
+              <option value="contain">Contain</option>
+              <option value="stretch">Stretch</option>
+            </select>
+          </label>
+          <RangeRow
+            id="media-focus-x"
+            label="Focus X"
+            value={Number(project.media.focusX ?? 0.5)}
+            min={0}
+            max={1}
+            step={0.01}
+            title="Media: shifts the fitted source horizontally before the layer stack samples it."
+            onChange={(focusX) => patchMedia({ focusX })}
+          />
+          <RangeRow
+            id="media-focus-y"
+            label="Focus Y"
+            value={Number(project.media.focusY ?? 0.5)}
+            min={0}
+            max={1}
+            step={0.01}
+            title="Media: shifts the fitted source vertically before the layer stack samples it."
+            onChange={(focusY) => patchMedia({ focusY })}
+          />
+          <RangeRow
+            id="media-zoom"
+            label="Media zoom"
+            value={Number(project.media.zoom ?? 1)}
+            min={0.25}
+            max={4}
+            step={0.01}
+            title="Media: scales uploaded media before it enters the layer stack."
+            onChange={(zoom) => patchMedia({ zoom })}
+          />
+        </div>
 
         <div className="module-grid" aria-label="Add transform">
           {modules.map((transform) => (
