@@ -310,7 +310,7 @@ export function renderStudioFrame(
   canvas: HTMLCanvasElement,
   shaderPass: ShaderPass,
   media: MediaSourceState,
-  time: number,
+  time: RenderTime,
 ) {
   const width = Math.max(2, Math.round(project.canvas.width * project.canvas.previewScale));
   const height = Math.max(2, Math.round(project.canvas.height * project.canvas.previewScale));
@@ -334,7 +334,7 @@ export function renderStudioFrame(
     const layerCtx = required2d(layerCanvas);
 
     if (layer.moduleId === "lumen" || layer.moduleId === "liquid-shape") {
-      const shaderCanvas = shaderPass.render(layer, working, renderTimeFromMilliseconds(time));
+      const shaderCanvas = shaderPass.render(layer, working, time);
       layerCtx.drawImage(shaderCanvas, 0, 0, width, height);
     } else if (layer.moduleId === "ascii") {
       renderAscii(layer, working, layerCtx, width, height, time);
@@ -354,21 +354,7 @@ export function renderStudioFrame(
   output.drawImage(working, 0, 0);
 }
 
-function renderTimeFromMilliseconds(timeMs: number): RenderTime {
-  const loopMs = 6000;
-  const normalizedMs = ((timeMs % loopMs) + loopMs) % loopMs;
-  return {
-    previewTimeMs: timeMs,
-    exportTimeMs: timeMs,
-    elapsedSec: timeMs / 1000,
-    mediaTimeSec: 0,
-    loopPhase: normalizedMs / loopMs,
-    frame: Math.floor(timeMs / (1000 / 60)),
-    isExport: false,
-  };
-}
-
-function drawBase(ctx: CanvasRenderingContext2D, width: number, height: number, media: MediaSourceState, time: number) {
+function drawBase(ctx: CanvasRenderingContext2D, width: number, height: number, media: MediaSourceState, time: RenderTime) {
   if (media.element) {
     ctx.fillStyle = "#05070f";
     ctx.fillRect(0, 0, width, height);
@@ -379,7 +365,7 @@ function drawBase(ctx: CanvasRenderingContext2D, width: number, height: number, 
   }
 
   const gradient = ctx.createLinearGradient(0, 0, width, height);
-  const hue = (time * 0.012) % 360;
+  const hue = (time.previewTimeMs * 0.012) % 360;
   gradient.addColorStop(0, `hsl(${hue}, 72%, 9%)`);
   gradient.addColorStop(0.45, `hsl(${(hue + 120) % 360}, 55%, 14%)`);
   gradient.addColorStop(1, `hsl(${(hue + 260) % 360}, 70%, 10%)`);
@@ -400,7 +386,7 @@ function renderAscii(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  time: number,
+  time: RenderTime,
 ) {
   const params = layer.params;
   const resolution = Math.max(16, Number(params.resolution ?? 64));
@@ -427,7 +413,7 @@ function renderAscii(
       const y = Math.min(height - 1, row * cell + Math.floor(cell / 2));
       const index = (y * width + x) * 4;
       const luminance = (data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114) / 255;
-      const jitter = (hash2(col, row, time * 0.001) - 0.5) * randomness;
+      const jitter = (hash2(col, row, time.elapsedSec) - 0.5) * randomness;
       const level = clamp(luminance + jitter, 0, 1);
       if (level < threshold) continue;
       const glyph = useText
@@ -444,7 +430,7 @@ function renderParticularDrift(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  time: number,
+  time: RenderTime,
 ) {
   const params = layer.params;
   ctx.fillStyle = String(params.background ?? "#0f0d2e");
@@ -467,10 +453,10 @@ function renderParticularDrift(
     const edge = edgeMagnitude(data, width, height, x, y);
     if (edge < threshold && hash2(i, 11, 0) > 0.18) continue;
 
-    const angle = hash2(i, 17, 0) * Math.PI * 2 + time * 0.00035;
+    const angle = hash2(i, 17, 0) * Math.PI * 2 + time.previewTimeMs * 0.00035;
     const drift = (edge / 255) * attraction * 22;
-    const px = x + Math.cos(angle) * (drift + flow * 18 * Math.sin(time * 0.001 + i));
-    const py = y + Math.sin(angle) * (drift + flow * 18 * Math.cos(time * 0.0013 + i));
+    const px = x + Math.cos(angle) * (drift + flow * 18 * Math.sin(time.elapsedSec + i));
+    const py = y + Math.sin(angle) * (drift + flow * 18 * Math.cos(time.previewTimeMs * 0.0013 + i));
     ctx.beginPath();
     ctx.arc(px, py, particleSize, 0, Math.PI * 2);
     ctx.fill();

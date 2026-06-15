@@ -30,6 +30,7 @@ import {
   serializeProject,
   updateLayer,
 } from "@/lib/studio/project";
+import { createExportRenderTime, createPreviewRenderTime } from "@/lib/studio/render-time";
 import { renderStudioFrame, ShaderPass, type MediaSourceState } from "@/lib/studio/renderer";
 import type {
   AspectPreset,
@@ -38,6 +39,7 @@ import type {
   GpuCapabilities,
   LayerConfig,
   ParamDefinition,
+  RenderTime,
   StudioProject,
 } from "@/lib/studio/types";
 import { computePerformanceBudget } from "@/lib/studio/validation";
@@ -89,7 +91,7 @@ export function StudioShell() {
     };
   }, [project.canvas.height, project.canvas.width]);
 
-  const renderOnce = useCallback((time: number) => {
+  const renderOnce = useCallback((time: RenderTime) => {
     const canvas = canvasRef.current;
     const shaderPass = shaderPassRef.current;
     if (!canvas || !shaderPass) return;
@@ -99,7 +101,12 @@ export function StudioShell() {
   useEffect(() => {
     function tick(now: number) {
       if (isPlaying) timeRef.current = now;
-      renderOnce(timeRef.current);
+      const mediaElement = mediaRef.current.kind === "video" ? mediaRef.current.element : undefined;
+      renderOnce(createPreviewRenderTime({
+        nowMs: timeRef.current,
+        mediaTimeSec: mediaElement instanceof HTMLVideoElement ? mediaElement.currentTime : 0,
+        durationSec: projectRef.current.exportSettings.duration,
+      }));
       rafRef.current = requestAnimationFrame(tick);
     }
     rafRef.current = requestAnimationFrame(tick);
@@ -310,7 +317,14 @@ export function StudioShell() {
 
     for (let frame = 0; frame < frameCount; frame += 1) {
       if (encodeError) break;
-      renderOnce((frame / fps) * 1000);
+      const renderTime = createExportRenderTime({
+        frame,
+        fps,
+        durationSec: totalSec,
+        mediaDurationSec: project.media.duration,
+      });
+      await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
+      renderOnce(renderTime);
       const videoFrame = new codecs.VideoFrame(canvas, {
         timestamp: Math.round(frame * usPerFrame),
         duration: Math.round(usPerFrame),
@@ -350,7 +364,14 @@ export function StudioShell() {
     const frames = Math.min(72, Math.max(2, Math.round(project.exportSettings.duration * fps)));
     const captured: Uint8ClampedArray[] = [];
     for (let frame = 0; frame < frames; frame += 1) {
-      renderOnce((frame / fps) * 1000);
+      const renderTime = createExportRenderTime({
+        frame,
+        fps,
+        durationSec: project.exportSettings.duration,
+        mediaDurationSec: project.media.duration,
+      });
+      await seekVideoForRender(mediaRef.current, renderTime.mediaTimeSec);
+      renderOnce(renderTime);
       captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, canvas.width, canvas.height).data));
       await wait(0);
     }
@@ -474,7 +495,7 @@ export function StudioShell() {
             <span className="metric">scale {project.canvas.previewScale.toFixed(2)}</span>
             <span className="metric">cost {budget.totalCost}</span>
           </div>
-          <button className="icon-button" type="button" onClick={() => renderOnce(performance.now())} aria-label="Refresh preview">
+          <button className="icon-button" type="button" onClick={() => renderOnce(createPreviewRenderTime({ nowMs: performance.now(), durationSec: project.exportSettings.duration }))} aria-label="Refresh preview">
             <RefreshCw size={16} />
           </button>
         </div>
@@ -776,6 +797,22 @@ function download(blob: Blob, filename: string) {
 function wait(ms: number) {
   return new Promise<void>((resolve) => {
     window.setTimeout(resolve, ms);
+  });
+}
+
+async function seekVideoForRender(media: MediaSourceState, mediaTimeSec: number) {
+  if (media.kind !== "video" || !(media.element instanceof HTMLVideoElement)) return;
+  const video = media.element;
+  if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+  const target = Math.min(video.duration - 0.001, Math.max(0, mediaTimeSec % video.duration));
+  if (Math.abs(video.currentTime - target) < 0.025) return;
+  await new Promise<void>((resolve) => {
+    const cleanup = () => {
+      video.removeEventListener("seeked", cleanup);
+      resolve();
+    };
+    video.addEventListener("seeked", cleanup, { once: true });
+    video.currentTime = target;
   });
 }
 
