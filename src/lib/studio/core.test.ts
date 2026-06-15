@@ -12,6 +12,7 @@ import {
 import { modules } from "./modules";
 import { computePerformanceBudget, validateProject } from "./validation";
 import { exportFormats } from "./export-formats";
+import { canvasFromMediaAspect, scaleCanvas } from "./aspects";
 
 describe("module registry", () => {
   it("ships the v1 transform modules with documented params", () => {
@@ -182,6 +183,21 @@ describe("project document", () => {
 
     expect(project.layers.map((layer) => layer.moduleId)).toEqual(["lumen", "liquid-shape"]);
     expect(prepared.layers.map((layer) => layer.moduleId)).toEqual(["media-prep", "lumen", "liquid-shape"]);
+  });
+});
+
+describe("canvas sizing", () => {
+  it("matches canvas dimensions to uploaded media aspect and scales presets from that base", () => {
+    expect(canvasFromMediaAspect(96, 160, 720)).toEqual({
+      width: 432,
+      height: 720,
+      aspect: "custom",
+    });
+
+    expect(scaleCanvas({ width: 432, height: 720 }, 1.5)).toEqual({
+      width: 648,
+      height: 1080,
+    });
   });
 });
 

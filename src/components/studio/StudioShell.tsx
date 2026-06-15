@@ -17,7 +17,7 @@ import {
   Upload,
 } from "lucide-react";
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { aspectOptions, dimensionsForAspect } from "@/lib/studio/aspects";
+import { aspectOptions, canvasFromMediaAspect, dimensionsForAspect, scaleCanvas } from "@/lib/studio/aspects";
 import { exportFormats } from "@/lib/studio/export-formats";
 import { encodeGif } from "@/lib/studio/gif";
 import { probeGpuCapabilities } from "@/lib/studio/gpu";
@@ -72,6 +72,13 @@ const fallbackGpu: GpuCapabilities = {
 };
 
 const videoSeekTimeoutMs = 1200;
+const canvasScaleOptions = [
+  { label: "0.5x", value: "0.5" },
+  { label: "1x", value: "1" },
+  { label: "1.5x", value: "1.5" },
+  { label: "2x", value: "2" },
+  { label: "Custom", value: "custom" },
+];
 
 interface ExportRenderTarget {
   canvas: HTMLCanvasElement;
@@ -97,6 +104,11 @@ export function StudioShell() {
   const [gpu, setGpu] = useState<GpuCapabilities>(fallbackGpu);
   const [exportStatus, setExportStatus] = useState("idle");
   const [isPlaying, setIsPlaying] = useState(true);
+  const [canvasScale, setCanvasScale] = useState("1");
+  const [canvasScaleBase, setCanvasScaleBase] = useState(() => ({
+    width: seededProject().canvas.width,
+    height: seededProject().canvas.height,
+  }));
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const shaderPassRef = useRef<ShaderPass | null>(null);
@@ -133,7 +145,6 @@ export function StudioShell() {
     shaderPassRef.current = new ShaderPass(project.canvas.width, project.canvas.height);
     return () => {
       cancelAnimationFrame(capabilityFrame);
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
   }, [project.canvas.height, project.canvas.width]);
 
@@ -238,9 +249,16 @@ export function StudioShell() {
     if (file.type.startsWith("image/")) {
       const image = new Image();
       image.onload = () => {
+        const canvasDimensions = canvasFromMediaAspect(image.naturalWidth, image.naturalHeight, projectRef.current.canvas.height);
         mediaRef.current = { kind: "image", element: image };
+        setCanvasScale("1");
+        setCanvasScaleBase({ width: canvasDimensions.width, height: canvasDimensions.height });
         setProject((current) => ({
           ...current,
+          canvas: {
+            ...current.canvas,
+            ...canvasDimensions,
+          },
           media: {
             ...current.media,
             kind: "image",
@@ -248,6 +266,11 @@ export function StudioShell() {
             objectUrl,
             width: image.naturalWidth,
             height: image.naturalHeight,
+          },
+          exportSettings: {
+            ...current.exportSettings,
+            width: canvasDimensions.width,
+            height: canvasDimensions.height,
           },
         }));
       };
@@ -262,9 +285,16 @@ export function StudioShell() {
       video.muted = true;
       video.playsInline = true;
       video.onloadedmetadata = () => {
+        const canvasDimensions = canvasFromMediaAspect(video.videoWidth, video.videoHeight, projectRef.current.canvas.height);
         mediaRef.current = { kind: "video", element: video };
+        setCanvasScale("1");
+        setCanvasScaleBase({ width: canvasDimensions.width, height: canvasDimensions.height });
         setProject((current) => ({
           ...current,
+          canvas: {
+            ...current.canvas,
+            ...canvasDimensions,
+          },
           media: {
             ...current.media,
             kind: "video",
@@ -273,6 +303,11 @@ export function StudioShell() {
             width: video.videoWidth,
             height: video.videoHeight,
             duration: video.duration,
+          },
+          exportSettings: {
+            ...current.exportSettings,
+            width: canvasDimensions.width,
+            height: canvasDimensions.height,
           },
         }));
         if (isPlayingRef.current) {
@@ -287,6 +322,8 @@ export function StudioShell() {
   function handleAspectChange(aspect: AspectPreset) {
     setProject((current) => {
       const dimensions = dimensionsForAspect(aspect, current.canvas.height, current.canvas.width);
+      setCanvasScale("custom");
+      setCanvasScaleBase(dimensions);
       return {
         ...current,
         canvas: { ...current.canvas, ...dimensions, aspect },
@@ -295,11 +332,27 @@ export function StudioShell() {
   }
 
   function handleCanvasSize(key: "width" | "height", value: number) {
+    setCanvasScale("custom");
     setProject((current) => ({
       ...current,
       canvas: {
         ...current.canvas,
         [key]: value,
+        aspect: "custom",
+      },
+    }));
+  }
+
+  function handleCanvasScale(value: string) {
+    setCanvasScale(value);
+    if (value === "custom") return;
+    const scale = Number(value);
+    const dimensions = scaleCanvas(canvasScaleBase, scale);
+    setProject((current) => ({
+      ...current,
+      canvas: {
+        ...current.canvas,
+        ...dimensions,
         aspect: "custom",
       },
     }));
@@ -809,6 +862,19 @@ export function StudioShell() {
           </label>
           <NumberRow label="Canvas W" value={project.canvas.width} min={256} max={3840} step={2} onChange={(value) => handleCanvasSize("width", value)} />
           <NumberRow label="Canvas H" value={project.canvas.height} min={256} max={3840} step={2} onChange={(value) => handleCanvasSize("height", value)} />
+          <label className="control-row" htmlFor="canvas-scale" title="Canvas: scales the current media-matched canvas dimensions for preview composition. Export size stays independent.">
+            <span>Canvas scale</span>
+            <select
+              id="canvas-scale"
+              aria-label="Canvas scale"
+              value={canvasScale}
+              onChange={(event) => handleCanvasScale(event.target.value)}
+            >
+              {canvasScaleOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
           <RangeRow
             id="preview-scale"
             label="Preview scale"

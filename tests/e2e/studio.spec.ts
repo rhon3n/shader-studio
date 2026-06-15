@@ -198,6 +198,9 @@ test("source media framing controls change uploaded media composition", async ({
   await uploadGeneratedImage(page);
   await expect(page.getByText("shader-studio-frame-test.png")).toBeVisible();
   await expect(page.getByLabel("Media fit")).toBeVisible();
+  await expect(page.getByText("432x720")).toBeVisible();
+  await page.getByLabel("Aspect").selectOption("16:9");
+  await expect(page.getByText("1280x720")).toBeVisible();
   const before = await canvasChecksum(page);
   await page.getByLabel("Media fit").selectOption("contain");
   await setRange(page, "Focus Y", "0");
@@ -206,6 +209,26 @@ test("source media framing controls change uploaded media composition", async ({
     intervals: [50, 100, 250],
     timeout: 2_000,
   }).not.toBe(before);
+});
+
+test("uploaded media sets canvas aspect and canvas scale presets resize it", async ({ page }) => {
+  await page.goto("/");
+  await uploadGeneratedImage(page);
+  await expect(page.getByText("shader-studio-frame-test.png")).toBeVisible();
+  await expect(page.getByText("432x720")).toBeVisible();
+  await expect(page.getByRole("spinbutton", { name: "Canvas W", exact: true })).toHaveValue("432");
+  await expect(page.getByRole("spinbutton", { name: "Canvas H", exact: true })).toHaveValue("720");
+  await expect(page.getByRole("spinbutton", { name: "Export W", exact: true })).toHaveValue("432");
+  await expect(page.getByRole("spinbutton", { name: "Export H", exact: true })).toHaveValue("720");
+
+  await page.getByLabel("Canvas scale").selectOption("1.5");
+  await expect(page.getByText("648x1080")).toBeVisible();
+  await expect(page.getByRole("spinbutton", { name: "Canvas W", exact: true })).toHaveValue("648");
+  await expect(page.getByRole("spinbutton", { name: "Canvas H", exact: true })).toHaveValue("1080");
+  await expect(page.getByLabel("Canvas scale")).toHaveValue("1.5");
+
+  await setNumber(page, "Canvas W", "640");
+  await expect(page.getByLabel("Canvas scale")).toHaveValue("custom");
 });
 
 test("media prep inserts before shaders and visibly changes downstream output", async ({ page }) => {
@@ -241,8 +264,12 @@ test("media prep color controls work as a standalone layer without canvas filter
   await page.goto("/");
   await uploadGeneratedImage(page);
   await expect(page.getByText("shader-studio-frame-test.png")).toBeVisible();
+  await page.getByRole("button", { name: /01 Lumen normal/i }).click();
   await page.getByRole("button", { name: /Delete selected layer/i }).click();
+  await expect(page.getByRole("button", { name: /01 Liquid Shape normal/i })).toBeVisible();
+  await page.getByRole("button", { name: /01 Liquid Shape normal/i }).click();
   await page.getByRole("button", { name: /Delete selected layer/i }).click();
+  await expect(page.getByRole("button", { name: /01 Liquid Shape normal/i })).toHaveCount(0);
   await page.getByRole("button", { name: /Add Media Prep/i }).click();
   await expect(page.getByRole("heading", { name: "Media Prep" })).toBeVisible();
   await expect(page.getByRole("button", { name: /01 Media Prep normal/i })).toBeVisible();

@@ -29,3 +29,22 @@ export function dimensionsForAspect(aspect: AspectPreset, height: number, fallba
   if (!ratio) return { width: fallbackWidth, height };
   return { width: Math.round(height * ratio), height };
 }
+
+export function canvasFromMediaAspect(sourceWidth: number, sourceHeight: number, targetHeight: number) {
+  const safeWidth = Math.max(1, sourceWidth);
+  const safeHeight = Math.max(1, sourceHeight);
+  const height = Math.max(2, Math.round(targetHeight));
+  return {
+    width: Math.max(2, Math.round(height * (safeWidth / safeHeight))),
+    height,
+    aspect: "custom" as const,
+  };
+}
+
+export function scaleCanvas(dimensions: { width: number; height: number }, scale: number) {
+  const safeScale = Number.isFinite(scale) ? Math.max(0.125, scale) : 1;
+  return {
+    width: Math.max(2, Math.round(dimensions.width * safeScale)),
+    height: Math.max(2, Math.round(dimensions.height * safeScale)),
+  };
+}
