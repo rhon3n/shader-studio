@@ -1,4 +1,5 @@
 import type { LayerConfig, StudioProject } from "./types";
+import { shaderUniformsForLayer, hexToRgb } from "./shader-params";
 
 const vertexSource = `#version 300 es
 precision highp float;
@@ -443,15 +444,6 @@ function required2d(canvas: HTMLCanvasElement) {
     throw new Error("2D canvas context is unavailable.");
   }
   return ctx;
-}
-
-function hexToRgb(hex: string) {
-  const normalized = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#ffffff";
-  return [
-    Number.parseInt(normalized.slice(1, 3), 16) / 255,
-    Number.parseInt(normalized.slice(3, 5), 16) / 255,
-    Number.parseInt(normalized.slice(5, 7), 16) / 255,
-  ] as const;
 }
 
 function clamp(value: number, min: number, max: number) {
