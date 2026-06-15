@@ -66,4 +66,44 @@ describe("shader uniform mapping", () => {
     expect(uniforms.c).toBeCloseTo(0.4);
     expect(uniforms.d).toBeCloseTo(0.7);
   });
+
+  it("uses current Lumen module defaults for sparse layers", () => {
+    const uniforms = shaderUniformsForLayer(layer("lumen", {
+      colorA: "not-a-color",
+    }));
+
+    expect(uniforms.kind).toBe(0);
+    expect(uniforms.mode).toBe(0);
+    expect(uniforms.seed).toBe(9015);
+    expect(uniforms.a).toBeCloseTo(1.12);
+    expect(uniforms.b).toBeCloseTo(0.86);
+    expect(uniforms.c).toBeCloseTo(0.36);
+    expect(uniforms.d).toBeCloseTo(0.25);
+    expect(uniforms.colorA).toEqual([1, 1, 1]);
+    expect(uniforms.colorB).toEqual([1, 0.30980392156862746, 0.8470588235294118]);
+    expect(uniforms.background).toEqual([0.027450980392156862, 0.03137254901960784, 0.08627450980392157]);
+  });
+
+  it("uses current Liquid Shape v1.1 defaults for sparse layers", () => {
+    const uniforms = shaderUniformsForLayer(layer("liquid-shape", {
+      tint: "also-not-a-color",
+    }));
+
+    expect(uniforms.kind).toBe(1);
+    expect(uniforms.mode).toBe(0);
+    expect(uniforms.seed).toBe(1);
+    expect(uniforms.a).toBeCloseTo(0.42);
+    expect(uniforms.b).toBeCloseTo(1);
+    expect(uniforms.c).toBeCloseTo(1);
+    expect(uniforms.d).toBeCloseTo(0.38);
+    expect(uniforms.e).toBeCloseTo(0.82);
+    expect(uniforms.f).toBeCloseTo(0.62);
+    expect(uniforms.g).toBeCloseTo(0.22);
+    expect(uniforms.h).toBeCloseTo(1.1);
+    expect(uniforms.i).toBeCloseTo(0.18);
+    expect(uniforms.j).toBeCloseTo(0.012);
+    expect(uniforms.colorA).toEqual([1, 1, 1]);
+    expect(uniforms.colorB).toEqual([0.47843137254901963, 0.9882352941176471, 1]);
+    expect(uniforms.background).toEqual([0.0196078431372549, 0.023529411764705882, 0.058823529411764705]);
+  });
 });
