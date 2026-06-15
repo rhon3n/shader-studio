@@ -327,6 +327,7 @@ export function renderStudioFrame(
     canvas.height = height;
   }
 
+  pruneDriftTrailCanvases(new Set(project.layers.map((layer) => layer.id)));
   shaderPass.resize(width, height);
 
   const working = document.createElement("canvas");
@@ -460,8 +461,8 @@ function renderParticularDrift(
   time: RenderTime,
 ) {
   const params = layer.params;
-  const seed = Number(params.seed ?? 2112);
-  const trail = clamp(Number(params.trail ?? 0.24), 0, 0.92);
+  const seed = finiteNumber(params.seed, 2112);
+  const trail = clamp(finiteNumber(params.trail, 0.24), 0, 0.92);
   const trailCanvas = driftTrailCanvas(layer.id, width, height, time);
 
   if (trail > 0) {
@@ -473,13 +474,14 @@ function renderParticularDrift(
   ctx.fillRect(0, 0, width, height);
   ctx.globalAlpha = 0.72;
 
-  const sourceCtx = required2d(input);
+  const source = normalizedCanvas(input, width, height);
+  const sourceCtx = required2d(source);
   const data = sourceCtx.getImageData(0, 0, width, height).data;
-  const particleCount = Math.floor(Number(params.particleCount ?? 4800));
-  const particleSize = Number(params.particleSize ?? 1.2);
-  const threshold = Number(params.edgeThreshold ?? 0.32) * 255;
-  const attraction = Number(params.attraction ?? 0.74);
-  const flow = Number(params.flow ?? 0.48);
+  const particleCount = Math.max(0, Math.floor(finiteNumber(params.particleCount, 4800)));
+  const particleSize = finiteNumber(params.particleSize, 1.2);
+  const threshold = finiteNumber(params.edgeThreshold, 0.32) * 255;
+  const attraction = finiteNumber(params.attraction, 0.74);
+  const flow = finiteNumber(params.flow, 0.48);
 
   ctx.fillStyle = String(params.particleColor ?? "#dda290");
 
@@ -524,6 +526,27 @@ function driftTrailCanvas(layerId: string, width: number, height: number, time: 
   return canvas;
 }
 
+function pruneDriftTrailCanvases(layerIds: Set<string>) {
+  for (const layerId of driftTrailCanvases.keys()) {
+    if (!layerIds.has(layerId)) {
+      driftTrailCanvases.delete(layerId);
+    }
+  }
+}
+
+function normalizedCanvas(input: HTMLCanvasElement, width: number, height: number) {
+  if (input.width === width && input.height === height) return input;
+
+  const scratch = document.createElement("canvas");
+  scratch.width = width;
+  scratch.height = height;
+  const scratchCtx = required2d(scratch);
+  if (input.width > 0 && input.height > 0) {
+    scratchCtx.drawImage(input, 0, 0, width, height);
+  }
+  return scratch;
+}
+
 function edgeMagnitude(data: Uint8ClampedArray, width: number, height: number, x: number, y: number) {
   const left = luminanceAt(data, width, height, x - 1, y);
   const right = luminanceAt(data, width, height, x + 1, y);
@@ -564,6 +587,11 @@ function required2d(canvas: HTMLCanvasElement) {
 function clamp(value: number, min: number, max: number) {
   if (Number.isNaN(value)) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+function finiteNumber(value: unknown, fallback: number) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
 }
 
 function hash2(x: number, y: number, t: number) {

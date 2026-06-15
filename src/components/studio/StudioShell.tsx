@@ -91,6 +91,15 @@ export function StudioShell() {
   }, [isPlaying]);
 
   useEffect(() => {
+    const layerIds = new Set(project.layers.map((layer) => layer.id));
+    for (const layerId of Object.keys(snapshotRefs.current)) {
+      if (!layerIds.has(layerId)) {
+        delete snapshotRefs.current[layerId];
+      }
+    }
+  }, [project.layers]);
+
+  useEffect(() => {
     syncVideoPlayback(mediaRef.current, isPlaying);
   }, [isPlaying, project.media.kind, project.media.name, project.media.objectUrl]);
 
