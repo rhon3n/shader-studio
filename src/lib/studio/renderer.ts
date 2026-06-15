@@ -1,4 +1,4 @@
-import type { LayerConfig, RenderTime, StudioProject } from "./types";
+import type { LayerConfig, RenderSnapshots, RenderTime, StudioProject } from "./types";
 import { shaderUniformsForLayer } from "./shader-params";
 
 const vertexSource = `#version 300 es
@@ -298,6 +298,10 @@ export interface MediaSourceState {
   element?: HTMLImageElement | HTMLVideoElement;
 }
 
+interface RenderStudioOptions {
+  snapshots?: RenderSnapshots;
+}
+
 const blendModes: Partial<Record<LayerConfig["blendMode"], GlobalCompositeOperation>> = {
   normal: "source-over",
   screen: "screen",
@@ -306,12 +310,15 @@ const blendModes: Partial<Record<LayerConfig["blendMode"], GlobalCompositeOperat
   add: "lighter",
 };
 
+const driftTrailCanvases = new Map<string, HTMLCanvasElement>();
+
 export function renderStudioFrame(
   project: StudioProject,
   canvas: HTMLCanvasElement,
   shaderPass: ShaderPass,
   media: MediaSourceState,
   time: RenderTime,
+  options: RenderStudioOptions = {},
 ) {
   const width = Math.max(2, Math.round(project.canvas.width * project.canvas.previewScale));
   const height = Math.max(2, Math.round(project.canvas.height * project.canvas.previewScale));
@@ -340,7 +347,9 @@ export function renderStudioFrame(
     } else if (layer.moduleId === "ascii") {
       renderAscii(layer, working, layerCtx, width, height, time);
     } else if (layer.moduleId === "particular-drift") {
-      renderParticularDrift(layer, working, layerCtx, width, height, time);
+      const snapshot = options.snapshots?.[layer.id];
+      const source = layer.params.snapshotMode === "captured" && snapshot ? snapshot : working;
+      renderParticularDrift(layer, source, layerCtx, width, height, time);
     }
 
     ctx.save();
@@ -451,8 +460,18 @@ function renderParticularDrift(
   time: RenderTime,
 ) {
   const params = layer.params;
+  const seed = Number(params.seed ?? 2112);
+  const trail = clamp(Number(params.trail ?? 0.24), 0, 0.92);
+  const trailCanvas = driftTrailCanvas(layer.id, width, height, time);
+
+  if (trail > 0) {
+    ctx.drawImage(trailCanvas, 0, 0, width, height);
+  }
+
   ctx.fillStyle = String(params.background ?? "#0f0d2e");
+  ctx.globalAlpha = 1 - trail;
   ctx.fillRect(0, 0, width, height);
+  ctx.globalAlpha = 0.72;
 
   const sourceCtx = required2d(input);
   const data = sourceCtx.getImageData(0, 0, width, height).data;
@@ -463,24 +482,46 @@ function renderParticularDrift(
   const flow = Number(params.flow ?? 0.48);
 
   ctx.fillStyle = String(params.particleColor ?? "#dda290");
-  ctx.globalAlpha = 0.72;
 
   for (let i = 0; i < particleCount; i += 1) {
-    const x = Math.floor(hash2(i, 3, 0) * width);
-    const y = Math.floor(hash2(i, 7, 0) * height);
+    const x = Math.floor(hash2(i + seed, 3, 0) * width);
+    const y = Math.floor(hash2(i + seed, 7, 0) * height);
     const edge = edgeMagnitude(data, width, height, x, y);
-    if (edge < threshold && hash2(i, 11, 0) > 0.18) continue;
+    if (edge < threshold && hash2(i + seed, 11, 0) > 0.18) continue;
 
-    const angle = hash2(i, 17, 0) * Math.PI * 2 + time.previewTimeMs * 0.00035;
+    const angle = hash2(i + seed, 17, 0) * Math.PI * 2 + time.elapsedSec * 0.35;
     const drift = (edge / 255) * attraction * 22;
     const px = x + Math.cos(angle) * (drift + flow * 18 * Math.sin(time.elapsedSec + i));
-    const py = y + Math.sin(angle) * (drift + flow * 18 * Math.cos(time.previewTimeMs * 0.0013 + i));
+    const py = y + Math.sin(angle) * (drift + flow * 18 * Math.cos(time.elapsedSec * 1.3 + i));
     ctx.beginPath();
     ctx.arc(px, py, particleSize, 0, Math.PI * 2);
     ctx.fill();
   }
 
   ctx.globalAlpha = 1;
+
+  const trailCtx = required2d(trailCanvas);
+  trailCtx.clearRect(0, 0, width, height);
+  trailCtx.drawImage(ctx.canvas, 0, 0, width, height);
+}
+
+function driftTrailCanvas(layerId: string, width: number, height: number, time: RenderTime) {
+  let canvas = driftTrailCanvases.get(layerId);
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    driftTrailCanvases.set(layerId, canvas);
+  }
+
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  if (time.isExport && time.frame === 0) {
+    required2d(canvas).clearRect(0, 0, width, height);
+  }
+
+  return canvas;
 }
 
 function edgeMagnitude(data: Uint8ClampedArray, width: number, height: number, x: number, y: number) {

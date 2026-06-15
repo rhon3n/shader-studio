@@ -321,6 +321,11 @@ h2 {
   overflow: auto;
 }
 
+.right-pane .tool-button.wide {
+  justify-content: center;
+  width: 100%;
+}
+
 .control-row {
   align-items: center;
   display: grid;

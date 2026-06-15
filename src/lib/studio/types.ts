@@ -45,6 +45,10 @@ export interface RenderTime {
   isExport: boolean;
 }
 
+export interface RenderSnapshots {
+  [layerId: string]: HTMLCanvasElement | undefined;
+}
+
 export interface TransformInstance {
   dispose(): void;
 }

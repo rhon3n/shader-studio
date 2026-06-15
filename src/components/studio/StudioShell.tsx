@@ -77,6 +77,7 @@ export function StudioShell() {
   const shaderPassRef = useRef<ShaderPass | null>(null);
   const projectRef = useRef(project);
   const mediaRef = useRef<MediaSourceState>({ kind: "none" });
+  const snapshotRefs = useRef<Record<string, HTMLCanvasElement | undefined>>({});
   const rafRef = useRef<number | null>(null);
   const timeRef = useRef(0);
   const isPlayingRef = useRef(isPlaying);
@@ -106,7 +107,9 @@ export function StudioShell() {
     const canvas = canvasRef.current;
     const shaderPass = shaderPassRef.current;
     if (!canvas || !shaderPass) return;
-    renderStudioFrame(projectRef.current, canvas, shaderPass, mediaRef.current, time);
+    renderStudioFrame(projectRef.current, canvas, shaderPass, mediaRef.current, time, {
+      snapshots: snapshotRefs.current,
+    });
   }, []);
 
   useEffect(() => {
@@ -159,6 +162,20 @@ export function StudioShell() {
   function patchSelectedLayer(patch: Partial<Omit<LayerConfig, "id" | "moduleId">>) {
     if (!selectedLayer) return;
     setProject((current) => updateLayer(current, selectedLayer.id, patch));
+  }
+
+  function captureSelectedSnapshot() {
+    if (!selectedLayer || selectedLayer.moduleId !== "particular-drift") return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const snapshot = document.createElement("canvas");
+    snapshot.width = canvas.width;
+    snapshot.height = canvas.height;
+    const ctx = snapshot.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(canvas, 0, 0);
+    snapshotRefs.current[selectedLayer.id] = snapshot;
+    patchSelectedLayer({ params: { snapshotMode: "captured" } });
   }
 
   function updateParam(param: ParamDefinition, value: string) {
@@ -552,6 +569,13 @@ export function StudioShell() {
             <RefreshCw size={16} />
           </button>
         </div>
+
+        {selectedLayer?.moduleId === "particular-drift" && (
+          <button className="tool-button wide" type="button" onClick={captureSelectedSnapshot}>
+            <Camera size={16} />
+            <span>Capture Snapshot</span>
+          </button>
+        )}
 
         {selectedLayer && (
           <div className="control-group">
