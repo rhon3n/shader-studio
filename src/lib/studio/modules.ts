@@ -96,8 +96,29 @@ const lumenLabel = "Lumen";
 const liquidLabel = "Liquid Shape";
 const asciiLabel = "ASCII";
 const driftLabel = "Particular Drift";
+const mediaPrepLabel = "Media Prep";
 
 export const modules: TransformModule[] = [
+  {
+    id: "media-prep",
+    label: mediaPrepLabel,
+    sourceRepo: "shader-studio",
+    inputMode: "texture",
+    cost: 1,
+    params: [
+      numberParam("contrast", "Contrast", "color", mediaPrepLabel, "media-prep", 1.25, 0.2, 3, 0.01, "increases or softens source contrast before later modules sample the media."),
+      numberParam("brightness", "Brightness", "color", mediaPrepLabel, "media-prep", 1, 0.2, 2, 0.01, "raises or lowers source brightness before the next layer receives it."),
+      numberParam("saturation", "Saturation", "color", mediaPrepLabel, "media-prep", 1.12, 0, 3, 0.01, "changes source color intensity for hue- and tone-driven transforms."),
+      numberParam("hueShift", "Hue Shift", "color", mediaPrepLabel, "media-prep", 0, -180, 180, 1, "rotates source hue in degrees before succeeding modules read it."),
+      numberParam("clarity", "Clarity", "shape", mediaPrepLabel, "media-prep", 0.35, 0, 1, 0.01, "adds local micro-contrast so edge and form modules receive crisper structure."),
+      numberParam("grain", "Grain", "advanced", mediaPrepLabel, "media-prep", 0.08, 0, 0.5, 0.01, "adds deterministic grain that later modules can pick up as texture."),
+      numberParam("vignette", "Vignette", "color", mediaPrepLabel, "media-prep", 0.18, 0, 1, 0.01, "darkens the outer frame to steer attention toward the center."),
+      numberParam("warp", "Warp", "motion", mediaPrepLabel, "media-prep", 0, 0, 1, 0.01, "adds a light sine displacement before the layer output feeds the next module."),
+    ],
+    create() {
+      return noopInstance();
+    },
+  },
   {
     id: "lumen",
     label: lumenLabel,
@@ -198,11 +219,28 @@ export const modules: TransformModule[] = [
     inputMode: "snapshot",
     cost: 3,
     params: [
-      numberParam("particleCount", "Particle Count", "shape", driftLabel, "particular-drift", 4800, 800, 18000, 100, "sets how many edge-seeking particles are drawn from the snapshot."),
-      numberParam("particleSize", "Particle Size", "shape", driftLabel, "particular-drift", 1.2, 0.4, 4, 0.1, "sets point size for each drift particle."),
-      numberParam("attraction", "Attraction", "motion", driftLabel, "particular-drift", 0.74, 0, 1.5, 0.01, "controls how closely particles hug detected edges."),
-      numberParam("flow", "Flow", "motion", driftLabel, "particular-drift", 0.48, 0, 1.5, 0.01, "adds noise-based motion away from exact edge positions."),
-      numberParam("edgeThreshold", "Edge Threshold", "shape", driftLabel, "particular-drift", 0.32, 0.05, 1, 0.01, "sets Sobel edge sensitivity for the input snapshot."),
+      numberParam("fieldResolution", "Field Detail", "shape", driftLabel, "particular-drift", 192, 96, 384, 16, "sets internal form-map resolution from medium-high to extreme detail; no low-resolution mode is used."),
+      selectParam("mapMode", "Map Mode", "shape", driftLabel, "particular-drift", "hybrid", [
+        { label: "Hybrid Form", value: "hybrid" },
+        { label: "Edge", value: "edge" },
+        { label: "Contrast", value: "contrast" },
+        { label: "Tone", value: "tone" },
+        { label: "Hue", value: "hue" },
+      ], "chooses which media values from previous layers create the particle form map."),
+      selectParam("flowMode", "Flow Mode", "motion", driftLabel, "particular-drift", "hybrid", [
+        { label: "Hybrid", value: "hybrid" },
+        { label: "Tangent", value: "tangent" },
+        { label: "Normal", value: "normal" },
+        { label: "Swirl", value: "swirl" },
+      ], "chooses how particles move around mapped forms from previous layers."),
+      numberParam("particleCount", "Particle Count", "shape", driftLabel, "particular-drift", 12000, 4000, 36000, 250, "sets how many form-seeking particles are drawn from the mapped media."),
+      numberParam("particleSize", "Particle Size", "shape", driftLabel, "particular-drift", 1, 0.25, 3, 0.05, "sets point size for each mapped particle."),
+      numberParam("formStrength", "Form Strength", "shape", driftLabel, "particular-drift", 1.35, 0.2, 3, 0.01, "increases how strongly particles lock to visible forms instead of random space."),
+      numberParam("attraction", "Attraction", "motion", driftLabel, "particular-drift", 1.1, 0, 2, 0.01, "controls how far particles are pulled by mapped gradients."),
+      numberParam("flow", "Flow", "motion", driftLabel, "particular-drift", 0.42, 0, 1.5, 0.01, "adds media-guided motion along, across, or around mapped forms."),
+      numberParam("edgeThreshold", "Feature Threshold", "shape", driftLabel, "particular-drift", 0.18, 0, 1, 0.01, "sets the minimum mapped feature strength needed before particles are drawn."),
+      numberParam("toneBands", "Tone Bands", "shape", driftLabel, "particular-drift", 6, 2, 12, 1, "sets how many luminance contour bands are used by Tone and Hybrid Form mapping."),
+      numberParam("hueFocus", "Hue Focus", "color", driftLabel, "particular-drift", 0.58, 0, 1, 0.01, "selects the hue region emphasized by Hue mapping."),
       colorParam("particleColor", "Particle Color", "color", driftLabel, "particular-drift", "#dda290", "sets the particle color."),
       colorParam("background", "Background", "color", driftLabel, "particular-drift", "#0f0d2e", "sets the background behind particles."),
       numberParam("seed", "Seed", "advanced", driftLabel, "particular-drift", 2112, 0, 9999, 1, "locks deterministic particle placement."),
@@ -210,7 +248,7 @@ export const modules: TransformModule[] = [
       selectParam("snapshotMode", "Snapshot", "advanced", driftLabel, "particular-drift", "live", [
         { label: "Live Input", value: "live" },
         { label: "Captured", value: "captured" },
-      ], "chooses live incoming pixels or the captured snapshot for edge detection."),
+      ], "chooses live pixels from previous layers or the captured preview snapshot for form mapping."),
     ],
     create() {
       return noopInstance();

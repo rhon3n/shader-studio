@@ -94,9 +94,12 @@ test("studio loads, renders a nonblank canvas, and exposes v1 transforms", async
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: "Shader Studio" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Add Media Prep/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Add Lumen/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Add ASCII/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Export PNG/i })).toBeVisible();
+  await expect(page.getByText("media -> layer")).toBeVisible();
+  await expect(page.getByText("prev -> output")).toBeVisible();
 
   await page.getByRole("button", { name: /Add ASCII/i }).click();
   await page.getByRole("button", { name: /Move selected layer up/i }).click();

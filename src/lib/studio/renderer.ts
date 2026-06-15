@@ -1,4 +1,5 @@
 import type { LayerConfig, RenderSnapshots, RenderTime, StudioProject } from "./types";
+import { createDriftFeatureMap, pickDriftPoint, type DriftFlowMode } from "./drift-map";
 import { shaderUniformsForLayer } from "./shader-params";
 
 const vertexSource = `#version 300 es
@@ -344,7 +345,9 @@ export function renderStudioFrame(
     layerCanvas.height = height;
     const layerCtx = required2d(layerCanvas);
 
-    if (layer.moduleId === "lumen" || layer.moduleId === "liquid-shape") {
+    if (layer.moduleId === "media-prep") {
+      renderMediaPrep(layer, working, layerCtx, width, height, time);
+    } else if (layer.moduleId === "lumen" || layer.moduleId === "liquid-shape") {
       const shaderCanvas = shaderPass.render(layer, working, time);
       layerCtx.drawImage(shaderCanvas, 0, 0, width, height);
     } else if (layer.moduleId === "ascii") {
@@ -365,6 +368,112 @@ export function renderStudioFrame(
   const output = required2d(canvas);
   output.clearRect(0, 0, width, height);
   output.drawImage(working, 0, 0);
+}
+
+function renderMediaPrep(
+  layer: LayerConfig,
+  input: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: RenderTime,
+) {
+  const params = layer.params;
+  const contrast = clamp(finiteNumber(params.contrast, 1.25), 0.2, 3);
+  const brightness = clamp(finiteNumber(params.brightness, 1), 0.2, 2);
+  const saturation = clamp(finiteNumber(params.saturation, 1.12), 0, 3);
+  const hueShift = finiteNumber(params.hueShift, 0);
+  const clarity = clamp(finiteNumber(params.clarity, 0.35), 0, 1);
+  const grain = clamp(finiteNumber(params.grain, 0.08), 0, 0.5);
+  const vignette = clamp(finiteNumber(params.vignette, 0.18), 0, 1);
+  const warp = clamp(finiteNumber(params.warp, 0), 0, 1);
+  const prepared = document.createElement("canvas");
+  prepared.width = width;
+  prepared.height = height;
+  const prepCtx = required2d(prepared);
+
+  prepCtx.fillStyle = "#05070f";
+  prepCtx.fillRect(0, 0, width, height);
+  prepCtx.filter = `brightness(${brightness}) contrast(${contrast}) saturate(${saturation}) hue-rotate(${hueShift}deg)`;
+  drawWarped(prepCtx, input, width, height, warp, time);
+  prepCtx.filter = "none";
+
+  if (clarity > 0) {
+    const clarityCanvas = document.createElement("canvas");
+    clarityCanvas.width = width;
+    clarityCanvas.height = height;
+    const clarityCtx = required2d(clarityCanvas);
+    clarityCtx.filter = `contrast(${1 + clarity * 2.2}) saturate(${1 + clarity * 0.35})`;
+    clarityCtx.drawImage(prepared, 0, 0);
+    prepCtx.save();
+    prepCtx.globalAlpha = clarity * 0.28;
+    prepCtx.globalCompositeOperation = "overlay";
+    prepCtx.drawImage(clarityCanvas, 0, 0);
+    prepCtx.restore();
+  }
+
+  if (grain > 0) {
+    drawDeterministicGrain(prepCtx, width, height, grain, time);
+  }
+
+  if (vignette > 0) {
+    const radius = Math.hypot(width, height) * 0.54;
+    const gradient = prepCtx.createRadialGradient(width / 2, height / 2, radius * 0.2, width / 2, height / 2, radius);
+    gradient.addColorStop(0, "rgba(0,0,0,0)");
+    gradient.addColorStop(0.62, `rgba(0,0,0,${vignette * 0.18})`);
+    gradient.addColorStop(1, `rgba(0,0,0,${vignette * 0.78})`);
+    prepCtx.fillStyle = gradient;
+    prepCtx.fillRect(0, 0, width, height);
+  }
+
+  ctx.drawImage(prepared, 0, 0);
+}
+
+function drawWarped(
+  ctx: CanvasRenderingContext2D,
+  input: HTMLCanvasElement,
+  width: number,
+  height: number,
+  warp: number,
+  time: RenderTime,
+) {
+  if (warp <= 0.001) {
+    ctx.drawImage(input, 0, 0, width, height);
+    return;
+  }
+
+  const sliceHeight = Math.max(2, Math.round(height / 180));
+  const amplitude = warp * Math.min(width, height) * 0.035;
+  const phase = time.elapsedSec * 1.2;
+  for (let y = 0; y < height; y += sliceHeight) {
+    const wave = Math.sin(y * 0.018 + phase) + Math.sin(y * 0.041 - phase * 0.7) * 0.45;
+    const shift = wave * amplitude;
+    ctx.drawImage(input, 0, y, width, sliceHeight, shift, y, width, sliceHeight);
+    if (shift > 0) ctx.drawImage(input, 0, y, width, sliceHeight, shift - width, y, width, sliceHeight);
+    if (shift < 0) ctx.drawImage(input, 0, y, width, sliceHeight, shift + width, y, width, sliceHeight);
+  }
+}
+
+function drawDeterministicGrain(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  grain: number,
+  time: RenderTime,
+) {
+  const count = Math.floor(width * height * grain * 0.012);
+  const frame = time.isExport ? time.frame : Math.floor(time.elapsedSec * 24);
+  ctx.save();
+  ctx.globalCompositeOperation = "overlay";
+  for (let i = 0; i < count; i += 1) {
+    const x = Math.floor(hash2(i + frame * 17, 5, 0) * width);
+    const y = Math.floor(hash2(i + frame * 29, 9, 0) * height);
+    const value = hash2(i + frame, 13, 0) > 0.5 ? 255 : 0;
+    ctx.globalAlpha = grain * 0.18;
+    ctx.fillStyle = `rgb(${value},${value},${value})`;
+    ctx.fillRect(x, y, 1, 1);
+  }
+  ctx.restore();
 }
 
 function drawBase(ctx: CanvasRenderingContext2D, width: number, height: number, media: MediaSourceState, time: RenderTime) {
@@ -479,24 +588,41 @@ function renderParticularDrift(
   const source = normalizedCanvas(input, width, height);
   const sourceCtx = required2d(source);
   const data = sourceCtx.getImageData(0, 0, width, height).data;
-  const particleCount = Math.max(0, Math.floor(finiteNumber(params.particleCount, 4800)));
-  const particleSize = finiteNumber(params.particleSize, 1.2);
-  const threshold = finiteNumber(params.edgeThreshold, 0.32) * 255;
-  const attraction = finiteNumber(params.attraction, 0.74);
-  const flow = finiteNumber(params.flow, 0.48);
+  const particleCount = Math.max(0, Math.floor(finiteNumber(params.particleCount, 12000)));
+  const particleSize = finiteNumber(params.particleSize, 1);
+  const threshold = clamp(finiteNumber(params.edgeThreshold, 0.18), 0, 1);
+  const attraction = finiteNumber(params.attraction, 1.1);
+  const flow = finiteNumber(params.flow, 0.42);
+  const formStrength = finiteNumber(params.formStrength, 1.35);
+  const fieldResolution = finiteNumber(params.fieldResolution, 192);
+  const flowMode = driftFlowMode(String(params.flowMode ?? "hybrid"));
+  const featureMap = createDriftFeatureMap(data, width, height, {
+    fieldResolution,
+    mapMode: String(params.mapMode ?? "hybrid"),
+    toneBands: finiteNumber(params.toneBands, 6),
+    hueFocus: finiteNumber(params.hueFocus, 0.58),
+  });
 
   ctx.fillStyle = String(params.particleColor ?? "#dda290");
 
   for (let i = 0; i < particleCount; i += 1) {
-    const x = Math.floor(hash2(i + seed, 3, 0) * width);
-    const y = Math.floor(hash2(i + seed, 7, 0) * height);
-    const edge = edgeMagnitude(data, width, height, x, y);
-    if (edge < threshold && hash2(i + seed, 11, 0) > 0.18) continue;
+    const point = pickDriftPoint(featureMap, {
+      index: i,
+      seed,
+      formStrength,
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+    if (point.score < threshold && hash2(i + seed, 11, 0) > point.score) continue;
 
-    const angle = hash2(i + seed, 17, 0) * Math.PI * 2 + time.elapsedSec * 0.35;
-    const drift = (edge / 255) * attraction * 22;
-    const px = x + Math.cos(angle) * (drift + flow * 18 * Math.sin(time.elapsedSec + i));
-    const py = y + Math.sin(angle) * (drift + flow * 18 * Math.cos(time.elapsedSec * 1.3 + i));
+    const angle = driftFlowAngle(point.dx, point.dy, flowMode, point.x, point.y, width, height, time, i);
+    const score = clamp(point.score * formStrength, 0, 1);
+    const drift = attraction * (4 + score * 24);
+    const noiseAngle = hash2(i + seed, 17, time.frame) * Math.PI * 2 + time.elapsedSec * 0.35;
+    const flowDistance = flow * (5 + score * 22);
+    const px = point.x + Math.cos(angle) * drift + Math.cos(noiseAngle) * flowDistance * 0.35;
+    const py = point.y + Math.sin(angle) * drift + Math.sin(noiseAngle) * flowDistance * 0.35;
+    ctx.globalAlpha = 0.22 + score * 0.7;
     ctx.beginPath();
     ctx.arc(px, py, particleSize, 0, Math.PI * 2);
     ctx.fill();
@@ -507,6 +633,34 @@ function renderParticularDrift(
   const trailCtx = required2d(trailCanvas);
   trailCtx.clearRect(0, 0, width, height);
   trailCtx.drawImage(ctx.canvas, 0, 0, width, height);
+}
+
+function driftFlowMode(value: string): DriftFlowMode {
+  if (value === "tangent" || value === "normal" || value === "swirl") return value;
+  return "hybrid";
+}
+
+function driftFlowAngle(
+  dx: number,
+  dy: number,
+  mode: DriftFlowMode,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  time: RenderTime,
+  index: number,
+) {
+  const hasGradient = Math.abs(dx) + Math.abs(dy) > 0.0001;
+  const normal = hasGradient ? Math.atan2(dy, dx) : hash2(index, 23, 0) * Math.PI * 2;
+  const tangent = normal + Math.PI / 2;
+  const centerAngle = Math.atan2(y - height / 2, x - width / 2);
+  const noise = (hash2(index, 29, time.frame) - 0.5) * 0.9 + Math.sin(time.elapsedSec * 0.9 + index) * 0.25;
+
+  if (mode === "normal") return normal + noise * 0.4;
+  if (mode === "tangent") return tangent + noise * 0.35;
+  if (mode === "swirl") return centerAngle + Math.PI / 2 + normal * 0.2 + noise;
+  return tangent * 0.72 + normal * 0.28 + noise;
 }
 
 function driftTrailCanvas(layerId: string, width: number, height: number, time: RenderTime) {

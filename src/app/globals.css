@@ -119,7 +119,8 @@ h2 {
 .brand-block span,
 .metric,
 .status-line,
-.layer-mode {
+.layer-mode,
+.layer-flow {
   color: var(--text-soft);
   font-size: 11px;
 }
@@ -243,7 +244,7 @@ h2 {
 .layer-row {
   display: grid;
   font-size: 12px;
-  grid-template-columns: 34px 1fr auto;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
   justify-content: unset;
   padding: 9px;
   text-align: left;
@@ -252,6 +253,18 @@ h2 {
 
 .layer-index {
   color: var(--magenta);
+}
+
+.layer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-flow {
+  grid-column: 2 / 4;
+  padding-top: 4px;
 }
 
 .preview-toolbar {

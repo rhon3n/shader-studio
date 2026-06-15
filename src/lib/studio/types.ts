@@ -5,7 +5,8 @@ export type SourceRepo =
   | "lumenshaders"
   | "liquid-shape-distortions"
   | "ascii"
-  | "particular-drift";
+  | "particular-drift"
+  | "shader-studio";
 export type BlendMode = "normal" | "screen" | "multiply" | "overlay" | "add";
 export type AspectPreset = "16:9" | "9:16" | "1:1" | "4:5" | "5:4" | "3:2" | "2:3" | "21:9" | "custom";
 export type ExportFormatId = "png" | "webp" | "webm" | "gif";

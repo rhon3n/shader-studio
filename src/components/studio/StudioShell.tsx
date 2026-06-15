@@ -617,16 +617,19 @@ export function StudioShell() {
         <div className="layer-list">
           {project.layers.map((layer, index) => {
             const transform = modules.find((candidate) => candidate.id === layer.moduleId);
+            const flowLabel = layerFlowLabel(index, project.layers.length);
             return (
               <button
                 key={layer.id}
                 type="button"
                 className={`layer-row ${layer.id === selectedLayer?.id ? "selected" : ""}`}
                 onClick={() => setSelectedLayerId(layer.id)}
+                title={layerFlowTitle(index, project.layers.length)}
               >
                 <span className="layer-index">{String(index + 1).padStart(2, "0")}</span>
-                <span>{transform?.label ?? layer.moduleId}</span>
+                <span className="layer-name">{transform?.label ?? layer.moduleId}</span>
                 <span className="layer-mode">{layer.blendMode}</span>
+                <span className="layer-flow">{flowLabel}</span>
               </button>
             );
           })}
@@ -979,6 +982,19 @@ function wait(ms: number) {
 
 function safeExportDimension(value: number) {
   return Number.isFinite(value) ? Math.max(2, Math.round(value)) : 2;
+}
+
+function layerFlowLabel(index: number, layerCount: number) {
+  if (index === 0) return "media -> layer";
+  if (index === layerCount - 1) return "prev -> output";
+  return "prev -> next";
+}
+
+function layerFlowTitle(index: number, layerCount: number) {
+  if (index === 0 && layerCount === 1) return "This layer receives the uploaded media or generated base and sends its result to final output.";
+  if (index === 0) return "This layer receives the uploaded media or generated base and sends its result to the next layer.";
+  if (index === layerCount - 1) return "This layer receives the previous layer output and sends its result to final output.";
+  return "This layer receives the previous layer output and sends its result to the next layer.";
 }
 
 function videoElementFromMedia(media: MediaSourceState) {

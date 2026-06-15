@@ -13,8 +13,9 @@ import { computePerformanceBudget, validateProject } from "./validation";
 import { exportFormats } from "./export-formats";
 
 describe("module registry", () => {
-  it("ships the four v1 transform modules with documented params", () => {
+  it("ships the v1 transform modules with documented params", () => {
     expect(modules.map((transform) => transform.id)).toEqual([
+      "media-prep",
       "lumen",
       "liquid-shape",
       "ascii",
@@ -23,7 +24,7 @@ describe("module registry", () => {
 
     for (const transform of modules) {
       expect(transform.label.length).toBeGreaterThan(2);
-      expect(["lumenshaders", "liquid-shape-distortions", "ascii", "particular-drift"]).toContain(
+      expect(["lumenshaders", "liquid-shape-distortions", "ascii", "particular-drift", "shader-studio"]).toContain(
         transform.sourceRepo,
       );
       expect(transform.cost).toBeGreaterThanOrEqual(1);
@@ -49,6 +50,18 @@ describe("module registry", () => {
   });
 
   it("ships v1.1 Liquid controls with honest defaults", () => {
+    const mediaPrep = modules.find((transform) => transform.id === "media-prep");
+    expect(mediaPrep?.params.map((param) => param.key)).toEqual([
+      "contrast",
+      "brightness",
+      "saturation",
+      "hueShift",
+      "clarity",
+      "grain",
+      "vignette",
+      "warp",
+    ]);
+
     const liquid = modules.find((transform) => transform.id === "liquid-shape");
     expect(liquid?.params.map((param) => param.key)).toEqual([
       "mode",
@@ -79,6 +92,31 @@ describe("module registry", () => {
     expect(ascii?.params.map((param) => param.key)).toContain("transparentBackground");
     expect(ascii?.params.map((param) => param.key)).toContain("invert");
     expect(ascii?.params.map((param) => param.key)).toContain("contrast");
+
+    const drift = modules.find((transform) => transform.id === "particular-drift");
+    expect(drift?.params.map((param) => param.key)).toEqual([
+      "fieldResolution",
+      "mapMode",
+      "flowMode",
+      "particleCount",
+      "particleSize",
+      "formStrength",
+      "attraction",
+      "flow",
+      "edgeThreshold",
+      "toneBands",
+      "hueFocus",
+      "particleColor",
+      "background",
+      "seed",
+      "trail",
+      "snapshotMode",
+    ]);
+    expect(drift?.params.find((param) => param.key === "fieldResolution")).toMatchObject({
+      min: 96,
+      max: 384,
+    });
+    expect(drift?.params.find((param) => param.key === "particleCount")?.min).toBeGreaterThanOrEqual(4000);
   });
 });
 
