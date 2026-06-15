@@ -39,6 +39,7 @@ import type {
   GpuCapabilities,
   LayerConfig,
   ParamDefinition,
+  ParamGroup,
   RenderTime,
   StudioProject,
 } from "@/lib/studio/types";
@@ -59,7 +60,7 @@ const paramGroupLabels = {
   color: "Color",
   composite: "Composite",
   advanced: "Advanced",
-} as const;
+} as const satisfies Record<ParamGroup, string>;
 
 const fallbackGpu: GpuCapabilities = {
   hasWebGL2: false,
@@ -773,8 +774,10 @@ function ParamControl({
   if (param.kind === "boolean") {
     return (
       <ToggleRow
+        id={id}
         label={param.label}
         checked={value === true || value === "true"}
+        title={param.tooltip}
         onChange={(checked) => onChange(String(checked))}
       />
     );
@@ -789,18 +792,22 @@ function ParamControl({
 }
 
 function ToggleRow({
+  id,
   label,
   checked,
+  title,
   onChange,
 }: {
+  id?: string;
   label: string;
   checked: boolean;
+  title?: string;
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="control-row">
+    <label className="control-row" htmlFor={id} title={title}>
       <span>{label}</span>
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <input id={id} type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
     </label>
   );
 }
