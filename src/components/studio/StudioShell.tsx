@@ -5,12 +5,13 @@ import {
   ArrowDown,
   ArrowUp,
   Camera,
-  Copy,
   Download,
   Eye,
   EyeOff,
   Film,
   Image as ImageIcon,
+  Lock,
+  LockOpen,
   Plus,
   RefreshCw,
   Trash2,
@@ -18,7 +19,15 @@ import {
 } from "lucide-react";
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { aspectOptions, canvasFromMediaAspect, dimensionsForAspect, scaleCanvas } from "@/lib/studio/aspects";
+import {
+  captureAspectRatio,
+  maxExportDimension,
+  minExportDimension,
+  normalizeExportDimension,
+  resizeExportDimensions,
+} from "@/lib/studio/export-dimensions";
 import { exportFormats } from "@/lib/studio/export-formats";
+import { createLoopFramePlan, isAnimatedExportFormat, pickMediaRecorderMime } from "@/lib/studio/export-video";
 import { encodeGif } from "@/lib/studio/gif";
 import { probeGpuCapabilities } from "@/lib/studio/gpu";
 import { modules } from "@/lib/studio/modules";
@@ -103,12 +112,14 @@ export function StudioShell() {
   const [selectedLayerId, setSelectedLayerId] = useState<string>(() => seededProject().layers[0]?.id ?? "");
   const [gpu, setGpu] = useState<GpuCapabilities>(fallbackGpu);
   const [exportStatus, setExportStatus] = useState("idle");
+  const [isExporting, setIsExporting] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [canvasScale, setCanvasScale] = useState("1");
   const [canvasScaleBase, setCanvasScaleBase] = useState(() => ({
     width: seededProject().canvas.width,
     height: seededProject().canvas.height,
   }));
+  const [exportAspectRatio, setExportAspectRatio] = useState<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const shaderPassRef = useRef<ShaderPass | null>(null);
@@ -118,6 +129,7 @@ export function StudioShell() {
   const rafRef = useRef<number | null>(null);
   const timeRef = useRef(0);
   const isPlayingRef = useRef(isPlaying);
+  const exportAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     projectRef.current = project;
@@ -142,11 +154,16 @@ export function StudioShell() {
 
   useEffect(() => {
     const capabilityFrame = requestAnimationFrame(() => setGpu(probeGpuCapabilities()));
-    shaderPassRef.current = new ShaderPass(project.canvas.width, project.canvas.height);
+    const shaderPass = new ShaderPass(project.canvas.width, project.canvas.height);
+    shaderPassRef.current = shaderPass;
     return () => {
       cancelAnimationFrame(capabilityFrame);
+      shaderPass.dispose();
+      if (shaderPassRef.current === shaderPass) shaderPassRef.current = null;
     };
   }, [project.canvas.height, project.canvas.width]);
+
+  useEffect(() => () => exportAbortRef.current?.abort(), []);
 
   const renderOnce = useCallback((time: RenderTime) => {
     const canvas = canvasRef.current;
@@ -360,10 +377,26 @@ export function StudioShell() {
   }
 
   function handleExportSize(key: "width" | "height", value: number) {
-    setProject((current) => ({
-      ...current,
-      exportSettings: { ...current.exportSettings, [key]: value },
-    }));
+    setProject((current) => {
+      const dimensions = resizeExportDimensions(
+        current.exportSettings,
+        key,
+        value,
+        exportAspectRatio,
+      );
+      return {
+        ...current,
+        exportSettings: { ...current.exportSettings, ...dimensions },
+      };
+    });
+  }
+
+  function toggleExportAspectLock() {
+    if (exportAspectRatio !== null) {
+      setExportAspectRatio(null);
+      return;
+    }
+    setExportAspectRatio(captureAspectRatio(projectRef.current.exportSettings));
   }
 
   function handleMediaPlaybackRate(playbackRate: number) {
@@ -438,43 +471,73 @@ export function StudioShell() {
       download(blob, `shader-studio.${formatInfo.extension}`);
     } finally {
       restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
+      target.shaderPass.dispose();
     }
 
     setExportStatus("idle");
   }
 
   async function exportWebM() {
+    if (exportAbortRef.current) return;
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setIsExporting(true);
     const exportProject = projectRef.current;
     const target = createExportTarget(exportProject);
 
-    if (canUseWebCodecs()) {
-      await exportWebMWithWebCodecs(target, exportProject);
-      return;
+    try {
+      const exported = canUseWebCodecs()
+        ? await exportWebMWithWebCodecs(target, exportProject, controller.signal)
+        : await exportWebMWithRecorder(target, exportProject, controller.signal);
+      if (exported) setExportStatus("WebM downloaded");
+    } catch (error) {
+      setExportStatus(
+        controller.signal.aborted
+          ? "WebM export cancelled"
+          : `WebM export failed: ${errorMessage(error)}`,
+      );
+    } finally {
+      target.shaderPass.dispose();
+      if (exportAbortRef.current === controller) exportAbortRef.current = null;
+      setIsExporting(false);
     }
-
-    await exportWebMWithRecorder(target, exportProject);
   }
 
-  async function exportWebMWithRecorder(target: ExportRenderTarget, exportProject: StudioProject) {
+  async function exportWebMWithRecorder(
+    target: ExportRenderTarget,
+    exportProject: StudioProject,
+    signal: AbortSignal,
+  ) {
     if (typeof MediaRecorder === "undefined") {
-      setExportStatus("webm unsupported");
-      return;
+      setExportStatus("WebM unavailable: this browser cannot record canvas video");
+      return false;
     }
 
-    setExportStatus("recording webm");
+    const mimeType = typeof MediaRecorder.isTypeSupported === "function"
+      ? pickMediaRecorderMime(MediaRecorder.isTypeSupported.bind(MediaRecorder))
+      : "video/webm";
+    if (!mimeType) {
+      setExportStatus("WebM unavailable: this browser has no supported WebM codec");
+      return false;
+    }
+
     const fps = exportProject.exportSettings.fps;
     const totalSec = Math.max(1, exportProject.exportSettings.duration);
-    const frameCount = Math.max(2, Math.round(totalSec * fps));
+    const framePlan = createLoopFramePlan(totalSec, fps);
     const chunks: BlobPart[] = [];
     const stream = target.canvas.captureStream(0);
     const track = stream.getVideoTracks()[0] as (CanvasCaptureMediaStreamTrack | undefined);
+    if (!track) {
+      setExportStatus("WebM unavailable: canvas capture is not supported");
+      return false;
+    }
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
-    } catch {
-      track?.stop();
-      setExportStatus("webm unsupported");
-      return;
+      recorder = new MediaRecorder(stream, { mimeType });
+    } catch (error) {
+      track.stop();
+      setExportStatus(`WebM unavailable: ${errorMessage(error)}`);
+      return false;
     }
 
     recorder.ondataavailable = (event) => {
@@ -482,48 +545,47 @@ export function StudioShell() {
     };
 
     const videoState = pauseForDeterministicRender();
-    recorder.start();
     try {
-      for (let frame = 0; frame < frameCount; frame += 1) {
-        await renderExportFrame(target, exportProject, frame, fps, totalSec);
-        track?.requestFrame();
-        await wait(Math.max(1, 1000 / fps));
+      recorder.start();
+      for (const planned of framePlan) {
+        throwIfAborted(signal);
+        setExportStatus(`Recording WebM ${exportPercent(planned.frame, framePlan.length)}%`);
+        await renderExportFrame(target, exportProject, planned.frame, fps, totalSec);
+        track.requestFrame();
+        await waitForExportFrame(Math.max(1, 1000 / fps), signal);
       }
-
-      await new Promise<void>((resolve) => {
-        recorder.onstop = () => resolve();
-        recorder.stop();
-      });
     } finally {
-      track?.stop();
+      await stopMediaRecorder(recorder);
+      track.stop();
       restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
     }
 
     if (!chunks.length) {
-      setExportStatus("webm failed");
-      return;
+      throw new Error("The browser returned an empty recording");
     }
 
-    download(new Blob(chunks, { type: "video/webm" }), "shader-studio.webm");
-    setExportStatus("idle");
+    download(new Blob(chunks, { type: mimeType }), "shader-studio.webm");
+    return true;
   }
 
-  async function exportWebMWithWebCodecs(target: ExportRenderTarget, exportProject: StudioProject) {
+  async function exportWebMWithWebCodecs(
+    target: ExportRenderTarget,
+    exportProject: StudioProject,
+    signal: AbortSignal,
+  ) {
     const codecs = getWebCodecs();
-    if (!codecs) return;
+    if (!codecs) return false;
 
-    setExportStatus("encoding webm");
     const fps = exportProject.exportSettings.fps;
     const totalSec = Math.max(1, exportProject.exportSettings.duration);
-    const frameCount = Math.max(2, Math.round(totalSec * fps));
+    const framePlan = createLoopFramePlan(totalSec, fps);
     const picked = await pickEncoderConfig(target.width, target.height, fps);
     if (!picked) {
-      await exportWebMWithRecorder(target, exportProject);
-      return;
+      return await exportWebMWithRecorder(target, exportProject, signal);
     }
 
     const encodedFrames: EncodedFrame[] = [];
-    let encodeError: Error | null = null;
+    let encodeError: Error | undefined;
     const encoder = new codecs.VideoEncoder({
       output(chunk) {
         const data = new Uint8Array(chunk.byteLength);
@@ -540,33 +602,32 @@ export function StudioShell() {
     });
 
     encoder.configure(picked.config);
-    const usPerFrame = 1_000_000 / fps;
     const videoState = pauseForDeterministicRender();
 
     try {
-      for (let frame = 0; frame < frameCount; frame += 1) {
-        if (encodeError) break;
-        await renderExportFrame(target, exportProject, frame, fps, totalSec);
+      for (const planned of framePlan) {
+        throwIfAborted(signal);
+        if (encodeError) throw encodeError;
+        setExportStatus(`Encoding WebM ${exportPercent(planned.frame, framePlan.length)}%`);
+        await renderExportFrame(target, exportProject, planned.frame, fps, totalSec);
         const videoFrame = new codecs.VideoFrame(target.canvas, {
-          timestamp: Math.round(frame * usPerFrame),
-          duration: Math.round(usPerFrame),
+          timestamp: planned.timestampUs,
+          duration: Math.round(1_000_000 / fps),
         });
-        encoder.encode(videoFrame, { keyFrame: frame % (fps * 2) === 0 });
+        encoder.encode(videoFrame, { keyFrame: planned.frame % (fps * 2) === 0 });
         videoFrame.close();
         while (encoder.encodeQueueSize > 2) await wait(2);
-        if (frame % 8 === 7) await wait(0);
+        if (planned.frame % 8 === 7) await wait(0);
       }
 
-      if (!encodeError) await encoder.flush();
+      await encoder.flush();
+      if (encodeError) throw encodeError;
     } finally {
       encoder.close();
       restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
     }
 
-    if (encodeError || !encodedFrames.length) {
-      setExportStatus("webm failed");
-      return;
-    }
+    if (!encodedFrames.length) throw new Error("The video encoder returned no frames");
 
     const webm = muxWebM({
       codecId: picked.codecId,
@@ -576,39 +637,47 @@ export function StudioShell() {
       frames: encodedFrames,
     });
     download(new Blob([webm], { type: "video/webm" }), "shader-studio.webm");
-    setExportStatus("idle");
+    return true;
   }
 
   async function exportAnimatedGif() {
     const exportProject = projectRef.current;
     const target = createExportTarget(exportProject);
-    setExportStatus("encoding gif");
-    const ctx = target.canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
-    const fps = Math.min(12, exportProject.exportSettings.fps);
-    const durationSec = Math.max(1, exportProject.exportSettings.duration);
-    const frames = Math.min(72, Math.max(2, Math.round(durationSec * fps)));
-    const captured: Uint8ClampedArray[] = [];
-    const videoState = pauseForDeterministicRender();
-
     try {
-      for (let frame = 0; frame < frames; frame += 1) {
-        await renderExportFrame(target, exportProject, frame, fps, durationSec);
-        captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, target.width, target.height).data));
-        await wait(0);
+      setExportStatus("encoding gif");
+      const ctx = target.canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) {
+        setExportStatus("GIF failed: 2D canvas is unavailable");
+        return;
       }
-    } finally {
-      restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
-    }
+      const fps = Math.min(12, exportProject.exportSettings.fps);
+      const durationSec = Math.max(1, exportProject.exportSettings.duration);
+      const frames = Math.min(72, Math.max(2, Math.round(durationSec * fps)));
+      const captured: Uint8ClampedArray[] = [];
+      const videoState = pauseForDeterministicRender();
 
-    const gif = encodeGif(captured, target.width, target.height, fps);
-    download(new Blob([gif], { type: "image/gif" }), "shader-studio.gif");
-    setExportStatus("idle");
+      try {
+        for (let frame = 0; frame < frames; frame += 1) {
+          await renderExportFrame(target, exportProject, frame, fps, durationSec);
+          captured.push(new Uint8ClampedArray(ctx.getImageData(0, 0, target.width, target.height).data));
+          await wait(0);
+        }
+      } finally {
+        restoreVideoAfterDeterministicRender(mediaRef.current, videoState.video, isPlayingRef.current, videoState.currentTime);
+      }
+
+      const gif = encodeGif(captured, target.width, target.height, fps);
+      download(new Blob([gif], { type: "image/gif" }), "shader-studio.gif");
+      setExportStatus("idle");
+    } finally {
+      target.shaderPass.dispose();
+    }
   }
 
-  async function copyProjectJson() {
-    await navigator.clipboard.writeText(serializeProject(project));
-    setExportStatus("json copied");
+  function exportProjectJson() {
+    const serialized = serializeProject(projectRef.current);
+    download(new Blob([serialized], { type: "application/json" }), "shader-studio.json");
+    setExportStatus("json exported");
     window.setTimeout(() => setExportStatus("idle"), 1200);
   }
 
@@ -925,34 +994,74 @@ export function StudioShell() {
               ))}
             </select>
           </label>
-          <NumberRow label="Export W" value={project.exportSettings.width} min={256} max={3840} step={2} onChange={(value) => handleExportSize("width", value)} />
-          <NumberRow label="Export H" value={project.exportSettings.height} min={256} max={3840} step={2} onChange={(value) => handleExportSize("height", value)} />
-          <NumberRow label="Seconds" value={project.exportSettings.duration} min={1} max={20} step={1} onChange={(value) => setProject((current) => ({ ...current, exportSettings: { ...current.exportSettings, duration: value } }))} />
+          <div className="export-size-head">
+            <span>Dimensions</span>
+            <button
+              className={`aspect-lock-button ${exportAspectRatio !== null ? "locked" : ""}`}
+              type="button"
+              aria-label={exportAspectRatio !== null ? "Unlock export aspect ratio" : "Lock export aspect ratio"}
+              aria-pressed={exportAspectRatio !== null}
+              title={exportAspectRatio !== null
+                ? "Export aspect ratio locked. Width and height resize proportionally."
+                : "Export aspect ratio unlocked. Width and height can be edited independently."}
+              onClick={toggleExportAspectLock}
+            >
+              {exportAspectRatio !== null ? <Lock size={14} /> : <LockOpen size={14} />}
+              <span>{exportAspectRatio !== null ? "Locked" : "Unlocked"}</span>
+            </button>
+          </div>
+          <NumberRow label="Export W" value={project.exportSettings.width} min={minExportDimension} max={maxExportDimension} step={1} onChange={(value) => handleExportSize("width", value)} />
+          <NumberRow label="Export H" value={project.exportSettings.height} min={minExportDimension} max={maxExportDimension} step={1} onChange={(value) => handleExportSize("height", value)} />
+          {isAnimatedExportFormat(project.exportSettings.format) ? (
+            <>
+              <NumberRow label="Loop seconds" value={project.exportSettings.duration} min={1} max={20} step={1} onChange={(value) => setProject((current) => ({ ...current, exportSettings: { ...current.exportSettings, duration: value } }))} />
+              <label className="control-row" htmlFor="export-fps" title="Export: frames per second for animated output.">
+                <span>Frame rate</span>
+                <select
+                  id="export-fps"
+                  value={project.exportSettings.fps}
+                  onChange={(event) => setProject((current) => ({
+                    ...current,
+                    exportSettings: { ...current.exportSettings, fps: Number(event.target.value) as 24 | 30 | 60 },
+                  }))}
+                >
+                  <option value={24}>24 fps</option>
+                  <option value={30}>30 fps</option>
+                  <option value={60}>60 fps</option>
+                </select>
+              </label>
+            </>
+          ) : null}
         </div>
 
         <div className="export-grid">
-          <button className="tool-button" type="button" onClick={() => exportImage("png")} aria-label="Export PNG">
+          <button className="tool-button" type="button" disabled={isExporting} onClick={() => exportImage("png")} aria-label="Export PNG">
             <Camera size={16} />
             <span>PNG</span>
           </button>
-          <button className="tool-button" type="button" onClick={() => exportImage("webp")} aria-label="Export WebP">
+          <button className="tool-button" type="button" disabled={isExporting} onClick={() => exportImage("webp")} aria-label="Export WebP">
             <ImageIcon size={16} />
             <span>WebP</span>
           </button>
-          <button className="tool-button" type="button" onClick={exportWebM} aria-label="Export WebM">
+          <button className="tool-button" type="button" disabled={isExporting} onClick={exportWebM} aria-label="Export WebM">
             <Film size={16} />
             <span>WebM</span>
           </button>
-          <button className="tool-button" type="button" onClick={exportAnimatedGif} aria-label="Export GIF">
+          <button className="tool-button" type="button" disabled={isExporting} onClick={exportAnimatedGif} aria-label="Export GIF">
             <Download size={16} />
             <span>GIF</span>
           </button>
-          <button className="tool-button wide" type="button" onClick={copyProjectJson} aria-label="Copy project JSON">
-            <Copy size={16} />
+          <button className="tool-button wide" type="button" onClick={exportProjectJson} aria-label="Export project JSON">
+            <Download size={16} />
             <span>JSON</span>
           </button>
+          {isExporting ? (
+            <button className="tool-button wide" type="button" onClick={() => exportAbortRef.current?.abort()} aria-label="Cancel video export">
+              <span>Cancel video export</span>
+            </button>
+          ) : null}
         </div>
-        <div className="status-line">{exportStatus}</div>
+        <div className="status-line" role="status" aria-live="polite">{exportStatus}</div>
       </section>
     </main>
   );
@@ -1146,8 +1255,44 @@ function wait(ms: number) {
   });
 }
 
+function waitForExportFrame(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timeout);
+      reject(new DOMException("Video export cancelled", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function stopMediaRecorder(recorder: MediaRecorder) {
+  if (recorder.state === "inactive") return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const finish = () => resolve();
+    recorder.addEventListener("stop", finish, { once: true });
+    recorder.addEventListener("error", finish, { once: true });
+    recorder.stop();
+  });
+}
+
+function throwIfAborted(signal: AbortSignal) {
+  if (signal.aborted) throw new DOMException("Video export cancelled", "AbortError");
+}
+
+function exportPercent(frame: number, frameCount: number) {
+  return Math.round(((frame + 1) / frameCount) * 100);
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : "Unknown browser error";
+}
+
 function safeExportDimension(value: number) {
-  return Number.isFinite(value) ? Math.max(2, Math.round(value)) : 2;
+  return normalizeExportDimension(value) ?? minExportDimension;
 }
 
 function safeMediaPlaybackRate(value: unknown) {

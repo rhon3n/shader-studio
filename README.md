@@ -44,3 +44,11 @@ For a production-style Tailscale server:
 npm run build
 npm run start:tailscale
 ```
+
+## Exporting
+
+- PNG and WebP export the current frame; GIF and WebM export animation.
+- WebM produces a seamless loop whose frame plan excludes the duplicated endpoint. `Loop seconds` sets the loop duration, and animated formats expose 24, 30, or 60 fps controls.
+- WebM prefers WebCodecs and falls back to `MediaRecorder`. Browser WebM codec and canvas-recording support varies; unsupported browsers show an explicit status instead of downloading an invalid file. MP4 is not a reliable browser-native target and is not offered.
+- `shader-studio.json` is a versioned project document containing canvas, media metadata, export settings, and typed layer parameters. Browser-session object URLs and unsupported non-finite numeric values are omitted; uploaded media bytes are not embedded.
+- The output dimension lock captures the currently displayed width-to-height ratio. While locked, changing either dimension updates the other proportionally; unlocking allows independent width and height edits, and relocking captures the new ratio.

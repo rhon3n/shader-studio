@@ -112,7 +112,74 @@ export function moveLayer(project: StudioProject, fromIndex: number, toIndex: nu
 }
 
 export function serializeProject(project: StudioProject): string {
-  return JSON.stringify(project, null, 2);
+  return JSON.stringify(projectDocument(project), null, 2);
+}
+
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+function projectDocument(project: StudioProject): JsonValue {
+  return sanitizeJsonValue({
+    version: project.version,
+    title: project.title,
+    canvas: {
+      width: project.canvas.width,
+      height: project.canvas.height,
+      aspect: project.canvas.aspect,
+      previewScale: project.canvas.previewScale,
+    },
+    media: {
+      kind: project.media.kind,
+      name: project.media.name,
+      width: project.media.width,
+      height: project.media.height,
+      duration: project.media.duration,
+      fit: project.media.fit,
+      focusX: project.media.focusX,
+      focusY: project.media.focusY,
+      zoom: project.media.zoom,
+      background: project.media.background,
+      playbackRate: project.media.playbackRate,
+    },
+    layers: project.layers.map((layer) => ({
+      id: layer.id,
+      moduleId: layer.moduleId,
+      enabled: layer.enabled,
+      opacity: layer.opacity,
+      blendMode: layer.blendMode,
+      params: layer.params,
+    })),
+    exportSettings: {
+      format: project.exportSettings.format,
+      width: project.exportSettings.width,
+      height: project.exportSettings.height,
+      fps: project.exportSettings.fps,
+      duration: project.exportSettings.duration,
+    },
+  }) ?? {};
+}
+
+function sanitizeJsonValue(value: unknown, ancestors = new WeakSet<object>()): JsonValue | undefined {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== "object") return undefined;
+  if (ancestors.has(value)) return undefined;
+
+  ancestors.add(value);
+  if (Array.isArray(value)) {
+    const result = value
+      .map((entry) => sanitizeJsonValue(entry, ancestors))
+      .filter((entry): entry is JsonValue => entry !== undefined);
+    ancestors.delete(value);
+    return result;
+  }
+
+  const result: { [key: string]: JsonValue } = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const sanitized = sanitizeJsonValue(entry, ancestors);
+    if (sanitized !== undefined) result[key] = sanitized;
+  }
+  ancestors.delete(value);
+  return result;
 }
 
 export function deserializeProject(serialized: string): StudioProject {

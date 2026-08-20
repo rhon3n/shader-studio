@@ -54,6 +54,25 @@ function pngDimensions(bytes: Buffer) {
   };
 }
 
+async function webmMetadata(page: import("@playwright/test").Page, bytes: Buffer) {
+  return await page.evaluate(async (base64) => {
+    const binary = atob(base64);
+    const data = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([data], { type: "video/webm" }));
+    const video = document.createElement("video");
+    try {
+      video.src = url;
+      await new Promise<void>((resolve, reject) => {
+        video.onloadedmetadata = () => resolve();
+        video.onerror = () => reject(new Error("Exported WebM metadata could not be loaded"));
+      });
+      return { width: video.videoWidth, height: video.videoHeight, duration: video.duration };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, bytes.toString("base64"));
+}
+
 async function uploadGeneratedVideo(page: import("@playwright/test").Page) {
   const bytes = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
@@ -196,6 +215,62 @@ test("motion speed and liquid accent controls are exposed by modules", async ({ 
   await expect(inspector.getByLabel("Motion Speed")).toBeVisible();
 });
 
+test("desktop parameter panel stays usable and every shader exposes editable controls", async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/");
+
+  const inspector = page.getByRole("region", { name: "Parameters and export" });
+  const preview = page.getByRole("region", { name: "Live preview" });
+  const parameterPanel = inspector.locator(".parameter-scroll");
+  const panelBox = await parameterPanel.boundingBox();
+  const previewBox = await preview.boundingBox();
+  const inspectorBox = await inspector.boundingBox();
+
+  expect(panelBox).not.toBeNull();
+  expect(previewBox).not.toBeNull();
+  expect(inspectorBox).not.toBeNull();
+  expect(panelBox?.height).toBeGreaterThanOrEqual(200);
+  expect((previewBox?.x ?? 0) + (previewBox?.width ?? 0))
+    .toBeLessThanOrEqual(inspectorBox?.x ?? 0);
+  expect(await parameterPanel.evaluate((panel) => panel.scrollHeight > panel.clientHeight)).toBe(true);
+
+  const addShaderButtons = page.getByRole("button", { name: /^Add / });
+  const shaderCount = await addShaderButtons.count();
+  expect(shaderCount).toBeGreaterThan(0);
+
+  for (let index = 0; index < shaderCount; index += 1) {
+    await addShaderButtons.nth(index).click();
+    const range = parameterPanel.locator('input[type="range"]').first();
+    await expect(range).toBeAttached();
+    await range.scrollIntoViewIfNeeded();
+    const original = await range.inputValue();
+    const min = Number(await range.getAttribute("min"));
+    const max = Number(await range.getAttribute("max"));
+    const replacement = String(Number(original) === min ? max : min);
+    await range.fill(replacement);
+    await expect(range).toHaveValue(replacement);
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(parameterPanel).toBeVisible();
+  expect((await parameterPanel.boundingBox())?.height).toBeGreaterThanOrEqual(200);
+
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(parameterPanel).toBeVisible();
+  const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(horizontalOverflow).toBe(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(parameterPanel).toBeVisible();
+  await parameterPanel.locator('input[type="range"]').first().scrollIntoViewIfNeeded();
+  await expect(parameterPanel.locator('input[type="range"]').first()).toBeEditable();
+  const narrowOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(narrowOverflow).toBe(0);
+  expect(pageErrors).toEqual([]);
+});
+
 test("shader color controls can select transparent", async ({ page }) => {
   await page.goto("/");
   const inspector = page.getByRole("region", { name: "Parameters and export" });
@@ -228,7 +303,7 @@ test("source media framing controls change uploaded media composition", async ({
   await expect(page.getByText("shader-studio-frame-test.png")).toBeVisible();
   await expect(page.getByLabel("Media fit")).toBeVisible();
   await expect(page.getByText("432x720")).toBeVisible();
-  await page.getByLabel("Aspect").selectOption("16:9");
+  await page.locator("#aspect-preset").selectOption("16:9");
   await expect(page.getByText("1280x720")).toBeVisible();
   const before = await canvasChecksum(page);
   await page.getByLabel("Media fit").selectOption("contain");
@@ -349,4 +424,149 @@ test("png export downloads a nonempty file", async ({ page }) => {
   const bytes = await downloadBytes(download);
   expect(bytes.length).toBeGreaterThan(1000);
   expect(pngDimensions(bytes)).toEqual({ width: 320, height: 180 });
+});
+
+test("webp and gif export paths still download valid files without page errors", async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error));
+  await page.goto("/");
+  await setNumber(page, "Export W", "256");
+  await setNumber(page, "Export H", "256");
+  await setNumber(page, "Loop seconds", "1");
+
+  const webpDownloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export WebP" }).click();
+  const webp = await downloadBytes(await webpDownloadPromise);
+  expect(webp.subarray(0, 4).toString("ascii")).toBe("RIFF");
+  expect(webp.subarray(8, 12).toString("ascii")).toBe("WEBP");
+
+  const gifDownloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export GIF" }).click();
+  const gif = await downloadBytes(await gifDownloadPromise);
+  expect(gif.subarray(0, 6).toString("ascii")).toMatch(/^GIF8[79]a$/);
+  expect(gif.length).toBeGreaterThan(1000);
+  expect(pageErrors).toEqual([]);
+});
+
+test("export aspect ratio lock resizes both ways and uses displayed dimensions", async ({ page }) => {
+  await page.goto("/");
+  const width = page.getByRole("spinbutton", { name: "Export W", exact: true });
+  const height = page.getByRole("spinbutton", { name: "Export H", exact: true });
+  const lock = page.getByRole("button", { name: "Lock export aspect ratio" });
+
+  await expect(lock).toHaveAttribute("aria-pressed", "false");
+  await setNumber(page, "Export W", "1000");
+  await expect(height).toHaveValue("1080");
+  await setNumber(page, "Export H", "500");
+
+  await lock.click();
+  const unlock = page.getByRole("button", { name: "Unlock export aspect ratio" });
+  await expect(unlock).toHaveAttribute("aria-pressed", "true");
+  await expect(unlock).toContainText("Locked");
+
+  await setNumber(page, "Export W", "640");
+  await expect(height).toHaveValue("320");
+  await setNumber(page, "Export H", "480");
+  await expect(width).toHaveValue("960");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Export PNG/i }).click();
+  const bytes = await downloadBytes(await downloadPromise);
+  expect(pngDimensions(bytes)).toEqual({ width: 960, height: 480 });
+
+  await unlock.click();
+  await setNumber(page, "Export W", "700");
+  await expect(height).toHaveValue("480");
+
+  await page.getByRole("button", { name: "Lock export aspect ratio" }).click();
+  await setNumber(page, "Export H", "240");
+  await expect(width).toHaveValue("350");
+});
+
+test("json export downloads current typed project state", async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error));
+  await page.goto("/");
+  await page.getByRole("button", { name: /Add ASCII/i }).click();
+  await setRange(page, "Contrast", "1.75");
+  await page.getByLabel("Invert").check();
+  await setNumber(page, "Export W", "1440");
+  await setNumber(page, "Export H", "900");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Export project JSON/i }).click();
+  const download = await downloadPromise;
+  const parsed = JSON.parse((await downloadBytes(download)).toString("utf8"));
+  const ascii = parsed.layers.find((layer: { moduleId: string }) => layer.moduleId === "ascii");
+
+  expect(download.suggestedFilename()).toBe("shader-studio.json");
+  expect(parsed.exportSettings).toMatchObject({ width: 1440, height: 900 });
+  expect(ascii.params.contrast).toBe(1.75);
+  expect(typeof ascii.params.contrast).toBe("number");
+  expect(ascii.params.invert).toBe(true);
+  expect(typeof ascii.params.invert).toBe("boolean");
+  expect(pageErrors).toEqual([]);
+});
+
+test("animated export controls only appear for animated formats", async ({ page }) => {
+  await page.goto("/");
+
+  await expect(page.getByRole("spinbutton", { name: "Loop seconds" })).toBeVisible();
+  await expect(page.getByLabel("Frame rate")).toHaveValue("30");
+  await page.getByLabel("Format").selectOption("png");
+  await expect(page.getByRole("spinbutton", { name: "Loop seconds" })).toHaveCount(0);
+  await expect(page.getByLabel("Frame rate")).toHaveCount(0);
+});
+
+test("webm export downloads a playable clean loop repeatedly", async ({ page }) => {
+  await page.goto("/");
+  await setNumber(page, "Export W", "256");
+  await setNumber(page, "Export H", "256");
+  await setNumber(page, "Loop seconds", "1");
+  await page.getByLabel("Frame rate").selectOption("24");
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export WebM" }).click();
+    const bytes = await downloadBytes(await downloadPromise);
+    expect(bytes.length).toBeGreaterThan(1000);
+    expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+    const metadata = await webmMetadata(page, bytes);
+    expect(metadata.width).toBe(256);
+    expect(metadata.height).toBe(256);
+    expect(metadata.duration).toBeGreaterThanOrEqual(0.9);
+    expect(metadata.duration).toBeLessThanOrEqual(1.1);
+    await expect(page.getByRole("status")).toHaveText("WebM downloaded");
+  }
+});
+
+test("webm export reports unsupported browsers clearly", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "VideoEncoder", { configurable: true, value: undefined });
+    Object.defineProperty(window, "VideoFrame", { configurable: true, value: undefined });
+    Object.defineProperty(window, "MediaRecorder", { configurable: true, value: undefined });
+  });
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Export WebM" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "WebM unavailable: this browser cannot record canvas video",
+  );
+  await expect(page.getByRole("button", { name: "Export WebM" })).toBeEnabled();
+});
+
+test("webm export can be cancelled and releases the exporter for another run", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "VideoEncoder", { configurable: true, value: undefined });
+    Object.defineProperty(window, "VideoFrame", { configurable: true, value: undefined });
+  });
+  await page.goto("/");
+  await setNumber(page, "Export W", "256");
+  await setNumber(page, "Export H", "256");
+  await setNumber(page, "Loop seconds", "5");
+
+  await page.getByRole("button", { name: "Export WebM" }).click();
+  await page.getByRole("button", { name: "Cancel video export" }).click();
+  await expect(page.getByRole("status")).toHaveText("WebM export cancelled");
+  await expect(page.getByRole("button", { name: "Export WebM" })).toBeEnabled();
 });
