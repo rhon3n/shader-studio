@@ -384,6 +384,38 @@ h2 {
   font-weight: 500;
 }
 
+.export-size-head {
+  align-items: center;
+  color: var(--text-soft);
+  display: flex;
+  font-size: 11px;
+  justify-content: space-between;
+}
+
+.aspect-lock-button {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-soft);
+  display: inline-flex;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 9px;
+}
+
+.aspect-lock-button:hover,
+.aspect-lock-button.locked {
+  background: rgba(155, 255, 176, 0.12);
+  border-color: rgba(155, 255, 176, 0.5);
+  color: var(--green);
+}
+
+.aspect-lock-button:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
 input[type="number"],
 input[type="text"],
 select {
@@ -425,6 +457,12 @@ input[type="checkbox"] {
 
 .status-line {
   text-align: right;
+}
+
+@media (min-width: 1101px) {
+  .parameter-scroll {
+    flex: 0 0 clamp(240px, 40dvh, 420px);
+  }
 }
 
 .sr-only {

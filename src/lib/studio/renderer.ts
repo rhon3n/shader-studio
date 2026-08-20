@@ -286,6 +286,13 @@ export class ShaderPass {
     return this.canvas;
   }
 
+  dispose() {
+    if (!this.gl) return;
+    if (this.texture) this.gl.deleteTexture(this.texture);
+    if (this.program) this.gl.deleteProgram(this.program);
+    this.gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+
   private compile(type: number, source: string) {
     if (!this.gl) return null;
     const shader = this.gl.createShader(type);

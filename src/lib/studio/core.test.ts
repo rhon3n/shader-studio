@@ -128,6 +128,55 @@ describe("module registry", () => {
 });
 
 describe("project document", () => {
+  it("exports a parseable JSON document with typed state and no browser-only values", () => {
+    const project = addLayer(createDefaultProject(), "ascii");
+    const asciiId = project.layers[0].id;
+    const current = updateLayer(
+      {
+        ...project,
+        title: 'Shader "night" ✨',
+        media: {
+          ...project.media,
+          kind: "image",
+          name: 'source "α".png',
+          objectUrl: "blob:http://localhost/stale-session-only-url",
+        },
+        exportSettings: {
+          ...project.exportSettings,
+          width: 1440,
+          height: 900,
+          duration: 7,
+        },
+      },
+      asciiId,
+      {
+        params: {
+          contrast: 1.75,
+          invert: true,
+          characters: ' .:-=+*#%@ "雪"',
+          unsupported: Number.NaN,
+        },
+      },
+    );
+
+    const serialized = serializeProject(current);
+    const parsed = JSON.parse(serialized) as Record<string, unknown>;
+    const exportedMedia = parsed.media as Record<string, unknown>;
+    const exportedLayer = (parsed.layers as Array<Record<string, unknown>>)[0];
+    const exportedParams = exportedLayer.params as Record<string, unknown>;
+
+    expect(parsed.title).toBe('Shader "night" ✨');
+    expect(exportedMedia.name).toBe('source "α".png');
+    expect(exportedMedia).not.toHaveProperty("objectUrl");
+    expect(parsed.exportSettings).toMatchObject({ width: 1440, height: 900, duration: 7 });
+    expect(exportedParams).toMatchObject({
+      contrast: 1.75,
+      invert: true,
+      characters: ' .:-=+*#%@ "雪"',
+    });
+    expect(exportedParams).not.toHaveProperty("unsupported");
+  });
+
   it("round-trips canvas, layers, media, and export settings as JSON", () => {
     const project = createDefaultProject();
     const framedProject = {
